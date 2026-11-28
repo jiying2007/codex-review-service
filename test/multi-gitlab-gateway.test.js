@@ -4,7 +4,7 @@ const assert=require('node:assert/strict');
 const http=require('node:http');
 const crypto=require('node:crypto');
 const {verifyWebhook}=require('../src/webhook');
-const {createMultiGateway,targetFor,MAX_REQUEST_BYTES}=require('../src/multi-gitlab-gateway');
+const {createMultiGateway,targetFor,proxyRequest,workerStatus,MAX_REQUEST_BYTES}=require('../src/multi-gitlab-gateway');
 
 function listen(server){return new Promise(resolve=>server.listen(0,'127.0.0.1',()=>resolve(server.address().port)));}
 function close(server){return new Promise(resolve=>server.close(resolve));}
@@ -171,5 +171,79 @@ test('chunked oversized HTTP body retains a complete 413 without an upfront leng
   }finally{
     await close(gateway);
     await close(backend);
+  }
+});
+
+test('health probe deadline bounds a worker that continuously trickles response bytes',{timeout:5000},async()=>{
+  let resolveClosed;
+  const closed=new Promise(resolve=>{resolveClosed=resolve;});
+  const backend=http.createServer((_req,res)=>{
+    res.writeHead(200,{'content-type':'text/plain'});
+    res.write('x');
+    const tick=setInterval(()=>res.write('x'),15);
+    res.once('close',()=>{clearInterval(tick);resolveClosed();});
+  });
+  const port=await listen(backend);
+  try{
+    assert.deepEqual(await workerStatus(port,'/health/ready',250),{available:false,status:'unavailable'});
+    await closed;
+  }finally{backend.closeAllConnections();await close(backend);}
+});
+test('proxy wall deadline aborts an incomplete trickling response',{timeout:5000},async()=>{
+  let resolveClosed;
+  const closed=new Promise(resolve=>{resolveClosed=resolve;});
+  const backend=http.createServer((_req,res)=>{
+    res.writeHead(200,{'content-type':'text/plain'});
+    res.write('x');
+    const tick=setInterval(()=>res.write('x'),15);
+    res.once('close',()=>{clearInterval(tick);resolveClosed();});
+  });
+  const backendPort=await listen(backend);
+  const gateway=http.createServer((req,res)=>proxyRequest(req,res,backendPort,'/health/ready',{timeoutMs:250}));
+  const port=await listen(gateway);
+  try{
+    const result=await new Promise(resolve=>{
+      const client=http.get({hostname:'127.0.0.1',port,path:'/'},res=>{
+        res.on('data',()=>{});
+        res.once('end',()=>resolve({completed:true,status:res.statusCode}));
+        res.once('aborted',()=>resolve({completed:false,status:res.statusCode}));
+        res.once('error',()=>resolve({completed:false,status:res.statusCode}));
+      });
+      client.once('error',()=>resolve({completed:false,status:0}));
+    });
+    assert.notDeepEqual(result,{completed:true,status:200});
+    await closed;
+  }finally{
+    gateway.closeAllConnections();backend.closeAllConnections();
+    await Promise.all([close(gateway),close(backend)]);
+  }
+});
+test('client response disconnect closes an in-flight worker after request completion',{timeout:5000},async()=>{
+  let resolveClosed;
+  const closed=new Promise(resolve=>{resolveClosed=resolve;});
+  const backend=http.createServer((_req,res)=>{
+    res.writeHead(200,{'content-type':'text/plain'});
+    res.write('started');
+    res.once('close',resolveClosed);
+  });
+  const backendPort=await listen(backend);
+  const gateway=http.createServer((req,res)=>proxyRequest(req,res,backendPort,'/health/ready'));
+  const port=await listen(gateway);
+  let client;
+  try{
+    client=http.get({hostname:'127.0.0.1',port,path:'/'},res=>{
+      res.on('error',()=>{});
+      res.once('data',()=>client.destroy());
+    });
+    client.on('error',()=>{});
+    let timer;
+    try{
+      await Promise.race([closed,new Promise((_,reject)=>{
+        timer=setTimeout(()=>reject(new Error('worker connection was not closed after client disconnect')),2000);
+      })]);
+    }finally{clearTimeout(timer);}
+  }finally{
+    client?.destroy();gateway.closeAllConnections();backend.closeAllConnections();
+    await Promise.all([close(gateway),close(backend)]);
   }
 });
