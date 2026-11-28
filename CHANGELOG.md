@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.0.5
+
+- Adopt immutable Safe Core 4.18.16 (`356f1d6871a58ff5c419d67d8c939a8c17e3a1db`) and its verified runtime digest `10b8c8faeb096073620171f5ac5769264b605372a597d0af761e4d02f897953a`.
+- Include the merged multi-GitLab gateway deadlines and upstream disconnect cleanup; preserve tenant isolation, bounded recovery and existing provider authority.
+- No database or configuration schema change.
+
 ## 8.0.4
 
 - Replace local risk, seed and caller scope filters with the released Safe Core 4.18.15 exact-delivered-chunk selector. Preserve optional evidence bounds; inconsistent identities make review coverage incomplete.
