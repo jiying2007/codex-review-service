@@ -42,68 +42,109 @@ function proxyHeaders(source, port) {
   for (const [name,value] of Object.entries(source)) if (!blocked.has(name)) result[name]=value;
   return result;
 }
-function proxyRequest(req,res,port,path) {
+function proxyRequest(req,res,port,path,{timeoutMs=PROXY_TIMEOUT_MS}={}) {
   if (!port) { req.resume(); return response(res,503,{error:'instance_unavailable'}); }
   const announced = Number(req.headers['content-length'] || 0);
   if (!Number.isSafeInteger(announced) || announced < 0 || announced > MAX_REQUEST_BYTES) {
     req.resume();
     return response(res,413,{error:'payload_too_large'});
   }
-  let finished=false,bytes=0;
+  let finished=false,bytes=0,upstreamResponse=null;
+  const stopUpstream=()=>{
+    req.unpipe(proxy);
+    upstreamResponse?.destroy();
+    proxy.destroy();
+  };
+  const fail=()=>{
+    if(finished)return;
+    finished=true;
+    stopUpstream();
+    req.resume();
+    if(res.headersSent)res.destroy();
+    else response(res,503,{error:'instance_unavailable'});
+  };
   const proxy=http.request({
     hostname:'127.0.0.1', port, method:req.method, path,
     headers:proxyHeaders(req.headers,port)
   },upstream=>{
-    if (finished) { upstream.resume(); return; }
+    upstreamResponse=upstream;
+    if(finished){upstream.destroy();return;}
+    upstream.on('aborted',fail);
+    upstream.on('error',fail);
     const headers={'Cache-Control':'no-store','X-Content-Type-Options':'nosniff'};
-    for (const name of ['content-type','content-length'])
-      if (upstream.headers[name] !== undefined) headers[name]=upstream.headers[name];
-    res.writeHead(upstream.statusCode || 502,headers);
+    for(const name of ['content-type','content-length'])
+      if(upstream.headers[name]!==undefined)headers[name]=upstream.headers[name];
+    res.writeHead(upstream.statusCode||502,headers);
     upstream.pipe(res);
   });
-  proxy.setTimeout(PROXY_TIMEOUT_MS,()=>proxy.destroy(Object.assign(new Error('worker timeout'),{code:'ETIMEOUT'})));
-  proxy.on('error',()=>{
-    // A request rejected with 413 already owns the response; destroying the
-    // upstream connection must not destroy that response before it reaches GitLab.
-    if(finished)return;
-    if(res.headersSent){res.destroy();return;}
+  // An idle socket timeout alone cannot bound a worker that trickles bytes.
+  // One wall-clock deadline covers request forwarding and response streaming.
+  const deadline=setTimeout(fail,timeoutMs);
+  deadline.unref?.();
+  proxy.on('error',fail);
+  res.once('finish',()=>{
     finished=true;
-    response(res,503,{error:'instance_unavailable'});
+    clearTimeout(deadline);
+    if(!req.complete){stopUpstream();req.resume();}
+  });
+  res.once('close',()=>{
+    clearTimeout(deadline);
+    if(!res.writableFinished){
+      finished=true;
+      stopUpstream();
+    }
   });
   req.on('data',chunk=>{
     bytes+=chunk.length;
-    if (bytes>MAX_REQUEST_BYTES && !finished) {
+    if(bytes>MAX_REQUEST_BYTES&&!finished){
       finished=true;
-      req.unpipe(proxy);
-      proxy.destroy();
-      if (!res.headersSent) response(res,413,{error:'payload_too_large'});
+      stopUpstream();
+      if(!res.headersSent)response(res,413,{error:'payload_too_large'});
+      else res.destroy();
       req.resume();
     }
   });
-  req.on('aborted',()=>proxy.destroy());
-  req.on('error',()=>proxy.destroy());
+  const abort=()=>{
+    if(finished)return;
+    finished=true;
+    clearTimeout(deadline);
+    stopUpstream();
+    res.destroy();
+  };
+  req.on('aborted',abort);
+  req.on('error',abort);
   req.pipe(proxy);
 }
 function workerStatus(port,path,timeout=4000) {
   return new Promise(resolve=>{
-    if (!port) return resolve({available:false,status:'unavailable'});
-    let settled=false;
+    const unavailable={available:false,status:'unavailable'};
+    if(!port)return resolve(unavailable);
+    let settled=false,deadline=null,upstreamResponse=null;
     const done=value=>{
       if(settled)return;
       settled=true;
+      clearTimeout(deadline);
       resolve(value);
     };
-    const r=http.get({host:'127.0.0.1',port,path,timeout},res=>{
-      res.resume();
+    const r=http.get({host:'127.0.0.1',port,path},res=>{
+      upstreamResponse=res;
+      if(settled){res.destroy();return;}
       res.on('end',()=>done({
         available:res.statusCode===200,
         status:res.statusCode===200?'ready':'degraded'
       }));
-      res.on('aborted',()=>done({available:false,status:'unavailable'}));
-      res.on('error',()=>done({available:false,status:'unavailable'}));
+      res.on('aborted',()=>done(unavailable));
+      res.on('error',()=>done(unavailable));
+      res.resume();
     });
-    r.on('timeout',()=>r.destroy());
-    r.on('error',()=>done({available:false,status:'unavailable'}));
+    r.on('error',()=>done(unavailable));
+    // Bound the entire health probe, not just intervals between socket data.
+    deadline=setTimeout(()=>{
+      done(unavailable);
+      upstreamResponse?.destroy();
+      r.destroy();
+    },timeout);
+    deadline.unref?.();
   });
 }
 function createMultiGateway({manifest, lookupPort,lookupRestartCount=()=>0}) {
