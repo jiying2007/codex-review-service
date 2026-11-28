@@ -1,7 +1,9 @@
 'use strict';
 
 const path = require('node:path');
-const { toUnifiedReviewBlock } = require('./gitlab-diff');
+const { toUnifiedReviewBlock, classifyProviderDiffFile, binaryProviderPaths } = require('./gitlab-diff');
+const { classifyPath } = require('./codex-safe-core/context-builder');
+const { textSafe } = require('./raw-diff-fallback');
 const {
   extractImpactSignals,
   buildImpactEvidenceGraph,
@@ -18,11 +20,11 @@ const MAX_READ_CANDIDATES = 64;
 const MAX_FILE_BYTES = 96 * 1024;
 
 function unifiedDiffText(diffResult) {
-  return (diffResult?.items || []).map(toUnifiedReviewBlock).join('\n');
+  return (diffResult?.items || []).filter(file=>classifyProviderDiffFile(file)!=='binary').map(toUnifiedReviewBlock).join('\n');
 }
 function textCandidate(file) {
   return !/(?:^|\/)(?:node_modules|dist|build|vendor)\//i.test(file) &&
-    !/\.(?:png|jpe?g|gif|webp|pdf|zip|gz|xz|7z|bin|so|dll|exe|woff2?)$/i.test(file);
+    classifyPath(file)!=='binary';
 }
 function cheapScore(file, signals) {
   const low = String(file).toLowerCase(), base = path.posix.basename(low), stem = base.replace(/\.[^.]+$/, '');
@@ -45,7 +47,7 @@ async function collectImpact(gitlab, mr, diffResult, profile) {
   const sourceProjectId=Number(mr.source_project_id||mr.project_id);
   const headSha=String(mr.diff_refs?.head_sha||mr.sha||'');
   if(!sourceProjectId||!headSha)return failure('impact_source_identity_missing');
-  const diff=unifiedDiffText(diffResult),signals=extractImpactSignals(diff);
+  const diff=unifiedDiffText(diffResult),signals=extractImpactSignals(diff),binaryPaths=binaryProviderPaths(diffResult?.items||[]);
   let tree;
   try{tree=await gitlab.listRepositoryTree(sourceProjectId,headSha);}
   catch{return failure('impact_tree_unavailable');}
@@ -54,7 +56,7 @@ async function collectImpact(gitlab, mr, diffResult, profile) {
   if(tree.complete!==true)reasons.add('impact_tree_pagination');
   if(tree.items.length>MAX_TREE_ITEMS)reasons.add('impact_tree_limit');
   const ranked=tree.items.slice(0,MAX_TREE_ITEMS)
-    .filter(item=>item?.type==='blob'&&textCandidate(String(item.path||'')))
+    .filter(item=>item?.type==='blob'&&!binaryPaths.has(String(item.path||''))&&textCandidate(String(item.path||'')))
     .map(item=>({path:String(item.path),score:cheapScore(String(item.path),signals)}))
     .filter(item=>item.score>0)
     .sort((a,b)=>b.score-a.score||a.path.localeCompare(b.path));
@@ -65,6 +67,7 @@ async function collectImpact(gitlab, mr, diffResult, profile) {
     try{raw=await gitlab.getRepositoryFileRaw(sourceProjectId,item.path,headSha);}
     catch{reasons.add('impact_candidate_read_failed');continue;}
     if(raw===null){reasons.add('impact_candidate_missing');continue;}
+    if(!textSafe(raw)){reasons.add('impact_candidate_not_text');continue;}
     if(Buffer.byteLength(String(raw),'utf8')>MAX_FILE_BYTES){
       reasons.add('impact_candidate_oversized');continue;
     }
@@ -130,8 +133,8 @@ async function collectTestImpact(gitlab,mr,diffResult,config) {
   if(!sourceProjectId||!headSha)return Object.freeze({version:1,changedPaths:[],recommendedTests:[],candidateCount:0,truncated:false,digest:''});
   const diff=unifiedDiffText(diffResult),signals=extractImpactSignals(diff),tree=await gitlab.listRepositoryTree(sourceProjectId,headSha);
   if(!tree||!Array.isArray(tree.items))return Object.freeze({version:1,changedPaths:signals.paths,recommendedTests:[],candidateCount:0,truncated:false,digest:''});
-  const prefixes=config.testPathPrefixes||['test/','tests/'];
-  const candidates=tree.items.slice(0,MAX_TREE_ITEMS).filter(item=>item?.type==='blob'&&testCandidatePath(item.path,prefixes)).slice(0,config.maxTestCandidates||200).map(item=>({id:String(item.path),path:String(item.path),content:''}));
+  const prefixes=config.testPathPrefixes||['test/','tests/'],binaryPaths=binaryProviderPaths(diffResult?.items||[]);
+  const candidates=tree.items.slice(0,MAX_TREE_ITEMS).filter(item=>item?.type==='blob'&&!binaryPaths.has(String(item.path||''))&&testCandidatePath(item.path,prefixes)).slice(0,config.maxTestCandidates||200).map(item=>({id:String(item.path),path:String(item.path),content:''}));
   return buildTestImpactMap({changedPaths:signals.paths,signals,candidates,maxTests:config.maxRecommendedTests||40,minScore:1});
 }
 function formatAnalyzerMetadata(metadata=[]) {

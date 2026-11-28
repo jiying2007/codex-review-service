@@ -2,6 +2,7 @@
 
 ## 8.0.5
 
+- Keep binary provider entries metadata-only at both path endpoints, including supplementary impact/context and classic raw fallback; add direct consumer regression without model calls.
 - Adopt immutable Safe Core 4.18.16 (`356f1d6871a58ff5c419d67d8c939a8c17e3a1db`) and its verified runtime digest `10b8c8faeb096073620171f5ac5769264b605372a597d0af761e4d02f897953a`.
 - Include the merged multi-GitLab gateway deadlines and upstream disconnect cleanup; preserve tenant isolation, bounded recovery and existing provider authority.
 - No database or configuration schema change.
