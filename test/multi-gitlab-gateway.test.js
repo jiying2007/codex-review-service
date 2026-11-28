@@ -181,11 +181,12 @@ test('health probe deadline bounds a worker that continuously trickles response 
     res.writeHead(200,{'content-type':'text/plain'});
     res.write('x');
     const tick=setInterval(()=>res.write('x'),15);
-    res.once('close',()=>{clearInterval(tick);resolveClosed();});
+    const finish=setTimeout(()=>res.end(),2000);
+    res.once('close',()=>{clearInterval(tick);clearTimeout(finish);resolveClosed();});
   });
   const port=await listen(backend);
   try{
-    assert.deepEqual(await workerStatus(port,'/health/ready',250),{available:false,status:'unavailable'});
+    assert.deepEqual(await workerStatus(port,'/health/ready',500),{available:false,status:'unavailable'});
     await closed;
   }finally{backend.closeAllConnections();await close(backend);}
 });
@@ -196,10 +197,11 @@ test('proxy wall deadline aborts an incomplete trickling response',{timeout:5000
     res.writeHead(200,{'content-type':'text/plain'});
     res.write('x');
     const tick=setInterval(()=>res.write('x'),15);
-    res.once('close',()=>{clearInterval(tick);resolveClosed();});
+    const finish=setTimeout(()=>res.end(),2000);
+    res.once('close',()=>{clearInterval(tick);clearTimeout(finish);resolveClosed();});
   });
   const backendPort=await listen(backend);
-  const gateway=http.createServer((req,res)=>proxyRequest(req,res,backendPort,'/health/ready',{timeoutMs:250}));
+  const gateway=http.createServer((req,res)=>proxyRequest(req,res,backendPort,'/health/ready',{timeoutMs:500}));
   const port=await listen(gateway);
   try{
     const result=await new Promise(resolve=>{
@@ -211,7 +213,7 @@ test('proxy wall deadline aborts an incomplete trickling response',{timeout:5000
       });
       client.once('error',()=>resolve({completed:false,status:0}));
     });
-    assert.notDeepEqual(result,{completed:true,status:200});
+    assert.deepEqual(result,{completed:false,status:200});
     await closed;
   }finally{
     gateway.closeAllConnections();backend.closeAllConnections();
