@@ -1,6 +1,6 @@
 'use strict';
 
-const { quoteGitPath, parseGitDiffHeaderPaths, parseGitFileHeaderPath } = require('./codex-safe-core/context-builder');
+const { classifyPath, quoteGitPath, parseGitDiffHeaderPaths, parseGitFileHeaderPath } = require('./codex-safe-core/context-builder');
 
 function invalidDiff(message) {
   return Object.assign(new Error(message), { code: 'EGITLABDIFFPATH' });
@@ -39,4 +39,30 @@ function toUnifiedReviewBlock(file) {
   return [`diff --git ${quoteGitPath(`a/${oldPath}`)} ${quoteGitPath(`b/${newPath}`)}`, `--- ${oldHeader}`, `+++ ${newHeader}`, hunks].filter(Boolean).join('\n');
 }
 
-module.exports = { toUnifiedReviewBlock };
+// Provider rows may omit a unified header entirely. Classify both immutable
+// endpoint paths before planning, raw-file fallback or supplementary reads.
+// Recognize native binary markers only before the first hunk; ordinary source
+// lines containing those words are not binary metadata.
+function classifyProviderDiffFile(file) {
+  const oldPath = String(file?.old_path || file?.new_path || file?.path || '');
+  const newPath = String(file?.new_path || file?.old_path || file?.path || '');
+  const raw = typeof file?.diff === 'string' ? file.diff : '';
+  const hunk = raw.search(/^@@ /m);
+  const metadata = hunk < 0 ? raw : raw.slice(0, hunk);
+  if ([oldPath,newPath].some(value=>classifyPath(value)==='binary') ||
+      /^(?:GIT binary patch|Binary files .+ and .+ differ)$/m.test(metadata))
+    return 'binary';
+  return classifyPath(file?.deleted_file===true?oldPath:newPath);
+}
+
+function binaryProviderPaths(items=[]) {
+  const paths=new Set();
+  for(const file of items) {
+    if(classifyProviderDiffFile(file)!=='binary')continue;
+    for(const value of [file.old_path,file.new_path,file.path])
+      if(typeof value==='string'&&value)paths.add(value);
+  }
+  return paths;
+}
+
+module.exports = { toUnifiedReviewBlock, classifyProviderDiffFile, binaryProviderPaths };

@@ -1,5 +1,7 @@
 'use strict';
 
+const {textSafe}=require('./raw-diff-fallback');
+
 function lineWindow(text, lines, radius) {
   const rows=String(text||'').split(/\r?\n/); if(!rows.length||!lines?.length)return'';
   const ranges=[]; for(const line of lines){const start=Math.max(1,line-radius),end=Math.min(rows.length,line+radius);const last=ranges.at(-1);if(last&&start<=last[1]+1)last[1]=Math.max(last[1],end);else ranges.push([start,end]);}
@@ -27,6 +29,7 @@ async function buildReviewContext(gitlab,mr,chunk,config){
      try{raw=await gitlab.getRepositoryFileRaw(side.projectId,side.path,side.ref);}
      catch{denied('context_fetch_error');continue;}
      if(raw===null){denied('context_missing_file');continue;}
+     if(!textSafe(raw)){denied('context_not_text');continue;}
      const window=lineWindow(raw,side.lines,config.contextLines);
      if(!window){denied('context_empty_window');continue;}
      const block='--- '+side.label+': '+side.path+' @ '+side.ref.slice(0,12)+' ---\n'+window;
