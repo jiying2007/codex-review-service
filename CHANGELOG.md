@@ -1,5 +1,11 @@
 # Changelog
 
+## 8.0.6
+
+- Adopt verified immutable Safe Core 4.18.17 (`d5912e79a972406125d5f8b7196b2f25bcfca4b4`) and runtime digest `5e460dce9164dd1d54e9cdcfdbab5d911dfd788d0633539a0b70900f3553e3d7`, preserving the shared parser performance and binary-evidence fixes.
+- Bind analyzer artifacts to explicit project, pipeline, commit and job identity; refuse ambiguous/contradictory results and report optional missing evidence as nonblocking degradation.
+- Preserve Database Schema 12, Config Schema 8, tenant isolation and provider authorization. No schema migration.
+
 ## 8.0.5
 
 - Keep binary provider entries metadata-only at both path endpoints, including supplementary impact/context and classic raw fallback; add direct consumer regression without model calls.

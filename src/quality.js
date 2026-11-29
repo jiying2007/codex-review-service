@@ -87,14 +87,57 @@ function globMatch(value, pattern='*') {
   const escaped = String(pattern || '*').replace(/[.+^${}()|[\]\\]/g, '\\$&').replace(/\*/g, '.*').replace(/\?/g, '.');
   return new RegExp(`^${escaped}$`).test(String(value || ''));
 }
+function positiveId(value) {
+  const raw=String(value??'');
+  const id=Number(raw);
+  return /^[1-9][0-9]*$/.test(raw)&&Number.isSafeInteger(id)?id:null;
+}
+function analyzerHeadIdentity(mr) {
+  const projectId=positiveId(mr?.source_project_id);
+  const sha=String(mr?.diff_refs?.head_sha||mr?.sha||'');
+  const valid=/^(?:[0-9a-f]{40}|[0-9a-f]{64})$/.test(sha);
+  return{projectId,sha:projectId&&valid&&(!mr.sha||mr.sha===sha)?sha:''};
+}
+function explicitProjectMatches(value,expected) {
+  return value==null||positiveId(value)===expected;
+}
 async function resolveEvidencePipeline(gitlab, mr) {
-  const projectId = Number(mr.source_project_id || mr.project_id), sha = String(mr.diff_refs?.head_sha || mr.sha || '');
-  if (mr.head_pipeline && Number(mr.head_pipeline.project_id || projectId) === projectId && String(mr.head_pipeline.sha || sha) === sha) return { projectId, pipelineId:Number(mr.head_pipeline.id)||null };
-  if (!projectId || !sha || typeof gitlab.listProjectPipelines !== 'function') return { projectId, pipelineId:null };
-  const result = await gitlab.listProjectPipelines(projectId,{sha});
-  if (!result.complete) return { projectId, pipelineId:null };
-  const pipeline = result.items.find(item => String(item.sha || '') === sha);
-  return { projectId, pipelineId:Number(pipeline?.id)||null };
+  const {projectId,sha}=analyzerHeadIdentity(mr);
+  const unknown={projectId,pipelineId:null};
+  if(!projectId||!sha)return unknown;
+  const head=mr.head_pipeline,headId=positiveId(head?.id);
+  // Do not substitute the MR's identity for missing pipeline metadata.
+  if(headId&&positiveId(head.project_id)===projectId&&head.sha===sha)
+    return{projectId,pipelineId:headId};
+  if(typeof gitlab.listProjectPipelines!=='function')return unknown;
+  const result=await gitlab.listProjectPipelines(projectId,{sha});
+  if(result?.complete!==true||!Array.isArray(result.items))return unknown;
+  const matching=result.items.filter(item=>item?.sha===sha);
+  if(matching.some(item=>!positiveId(item.id)||!explicitProjectMatches(item.project_id,projectId)))return unknown;
+  const ids=new Set(matching.map(item=>positiveId(item.id)));
+  // The scoped provider listing can independently bind an otherwise
+  // incomplete head reference. Without it, do not guess among pipelines.
+  if(headId&&ids.has(headId)&&explicitProjectMatches(head.project_id,projectId)&&(head.sha==null||head.sha===sha))
+    return{projectId,pipelineId:headId};
+  return ids.size===1?{projectId,pipelineId:[...ids][0]}:unknown;
+}
+function analyzerJobsBound(items,{projectId,pipelineId,sha}) {
+  if(!Array.isArray(items))return false;
+  const seen=new Set();
+  for(const job of items){
+    const id=positiveId(job?.id);
+    if(!id||seen.has(id)||!explicitProjectMatches(job.project_id,projectId))return false;
+    if(job.pipeline!=null&&(
+      typeof job.pipeline!=='object'||Array.isArray(job.pipeline)||
+      (job.pipeline.id!=null&&positiveId(job.pipeline.id)!==pipelineId)||
+      !explicitProjectMatches(job.pipeline.project_id,projectId)||
+      (job.pipeline.sha!=null&&job.pipeline.sha!==sha)))return false;
+    if(job.commit!=null&&(
+      typeof job.commit!=='object'||Array.isArray(job.commit)||
+      (job.commit.id!=null&&job.commit.id!==sha)))return false;
+    seen.add(id);
+  }
+  return true;
 }
 async function collectAnalyzerReports(gitlab, mr, config) {
   const specs = config.analyzerReports || [];
@@ -105,20 +148,28 @@ async function collectAnalyzerReports(gitlab, mr, config) {
     return Object.freeze({findings:[],metadata:[],artifacts:[],complete:false});
   }
   const jobsResult = await gitlab.listPipelineJobs(projectId,pipelineId);
-  if (!jobsResult.complete && specs.some(spec=>spec.required)) throw Object.assign(new Error('Could not completely enumerate jobs for required analyzer reports'),{code:'EANALYZERJOBS'});
-  const parsed=[], artifacts=[];let complete=jobsResult.complete;
+  const required=specs.some(spec=>spec.required);
+  if(!analyzerJobsBound(jobsResult?.items,{projectId,pipelineId,sha:analyzerHeadIdentity(mr).sha})){
+    if(required)throw Object.assign(new Error('Analyzer jobs do not bind the selected project, pipeline and commit'),{code:'EANALYZERJOBS'});
+    return Object.freeze({findings:[],metadata:[],artifacts:[],complete:false});
+  }
+  if(jobsResult.complete!==true&&required)throw Object.assign(new Error('Could not completely enumerate jobs for required analyzer reports'),{code:'EANALYZERJOBS'});
+  const parsed=[], artifacts=[];let complete=jobsResult.complete===true;
   for (const spec of specs) {
     const matching=(jobsResult.items||[]).filter(job=>globMatch(job.name,spec.job||'*'));if(matching.length>20){if(spec.required)throw Object.assign(new Error('Required analyzer job bound exceeded'),{code:'EANALYZERJOBS'});complete=false;}const jobs=matching.slice(0,20);
     let acquired=0;
     for (const job of jobs) {
       try {
-        const raw = await gitlab.getJobArtifactFile(projectId,job.id,spec.path);
+        const raw = await gitlab.getJobArtifactFile(projectId,positiveId(job.id),spec.path);
         if (raw === null) continue;
         const artifact=parseAnalyzerArtifact({format:spec.format,content:raw,maxBytes:spec.maxBytes});
         parsed.push(artifact);artifacts.push(Object.freeze({format:spec.format,path:spec.path,job:String(job.name||''),jobId:Number(job.id),bytes:artifact.bytes}));acquired++;
       } catch(error) { if(spec.required)throw error;complete=false; }
     }
-    if (spec.required && acquired===0) throw Object.assign(new Error(`Required analyzer report missing: ${spec.format} ${spec.job}:${spec.path}`),{code:'EANALYZERMISSING'});
+    if(acquired===0){
+      if(spec.required)throw Object.assign(new Error(`Required analyzer report missing: ${spec.format} ${spec.job}:${spec.path}`),{code:'EANALYZERMISSING'});
+      complete=false;
+    }
   }
   const merged=mergeAnalyzerArtifacts(parsed);
   return Object.freeze({findings:merged.findings,metadata:merged.metadata,artifacts:Object.freeze(artifacts),complete});

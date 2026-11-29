@@ -12,7 +12,7 @@ async function scenario(artifact,{config={},effectivePolicy={},adapters={},model
  const service=new ReviewService({config:{...cfg,...config},store,gitlab,logger:{},getPolicyFn:async()=>({...policy,...effectivePolicy}),contextFn:async()=>({blocks:[],bytes:0,complete:true}),runCodexFn:async()=>({version:'test',model:'model-x',usage:{inputTokens:100,outputTokens:20},parsed:{findings:modelFindings}})});
  try{
   const id=store.enqueue({projectId:7,mrIid:9,trigger:'open',dedupeKey:'test'});await service.processJob(store.claimNext());
-  return{job:store.getJob(id),run:store.db.prepare('SELECT * FROM review_runs WHERE job_id=?').get(id),findings:store.db.prepare('SELECT * FROM review_findings').all(),statuses:store.db.prepare("SELECT payload_json FROM publication_outbox WHERE action_type='status'").all().map(x=>JSON.parse(x.payload_json))};
+  return{job:store.getJob(id),run:store.db.prepare('SELECT * FROM review_runs WHERE job_id=?').get(id),findings:store.db.prepare('SELECT * FROM review_findings').all(),statuses:store.db.prepare("SELECT payload_json FROM publication_outbox WHERE action_type='status'").all().map(x=>JSON.parse(x.payload_json)),summaries:store.db.prepare("SELECT payload_json FROM publication_outbox WHERE action_type='summary'").all().map(x=>JSON.parse(x.payload_json))};
  }finally{store.close();}
 }
 const critical=JSON.stringify([{File:'a.js',StartLine:1,RuleID:'secret',Description:'Critical analyzer finding'}]);
@@ -32,5 +32,5 @@ test('optional context failures preserve acquired required analyzer findings',as
  const r=await scenario(critical,{adapters:{listRepositoryTree:async()=>{throw new Error('optional context unavailable');}}});assert.equal(r.run.verdict,'block');assert.equal(r.findings[0].severity,'critical');
 });
 test('explicitly optional missing report stays advisory',async()=>{
- const r=await scenario(null,{config:{analyzerReports:cfg.analyzerReports.map(s=>({...s,required:false}))}});assert.equal(r.run.verdict,'pass');assert.equal(r.statuses.at(-1).state,'success');
+ const r=await scenario(null,{config:{analyzerReports:cfg.analyzerReports.map(s=>({...s,required:false}))}});assert.equal(r.run.verdict,'needs_attention');assert.equal(r.statuses.at(-1).state,'success');assert.equal(r.findings.length,0);assert.match(r.summaries.at(-1).body,/quality:optional_analyzer_incomplete/);
 });
