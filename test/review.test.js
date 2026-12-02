@@ -134,3 +134,9 @@ test('claim fact audit reports literal conflicts without deleting even high risk
  assert.equal(audit.findings.length,2);
  assert.deepEqual(audit.warnings.map(x=>x.index),[0]);
 });
+
+test('ordinary bounded context advisories do not masquerade as findings',()=>{
+ const snapshot={coverageComplete:true,advisories:['quality_context_clipped:chunk=0','context:context_file_limit'],files:[]};
+ assert.equal(consolidateReviews(snapshot,[],{...policy,forbiddenPathPrefixes:[],requireTestsForCodeChanges:false}).verdict,'pass');
+ assert.equal(consolidateReviews({...snapshot,advisories:['context:context_fetch_error']},[],{...policy,forbiddenPathPrefixes:[],requireTestsForCodeChanges:false}).verdict,'needs_attention');
+});

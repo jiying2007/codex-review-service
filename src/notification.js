@@ -56,6 +56,11 @@ function cardText(value, max = 300) {
     .slice(0, max);
 }
 
+function technicalText(value, max=300) {
+  const text=String(value??'').replace(/[\u0000-\u001f\u007f]/g,' ').trim();
+  return text.length>max?text.slice(0,Math.max(0,max-1))+'…':text;
+}
+
 function cardUrl(value) {
   let url;
   try { url = new URL(String(value || '')); } catch { return ''; }
@@ -164,23 +169,23 @@ async function prepareNotificationRoutes(gitlab, config) {
   return Object.freeze({ ...config, notificationRoutesResolved: Object.freeze(resolved) });
 }
 
-function notificationUser(value) { const id=Number(value?.id||0),username=cardText(value?.username||'',120),name=cardText(value?.name||username,120); return Object.freeze({id:Number.isInteger(id)&&id>0?id:0,username,name}); }
+function notificationUser(value) { const id=Number(value?.id||0),username=technicalText(value?.username||'',120),name=cardText(value?.name||username,120); return Object.freeze({id:Number.isInteger(id)&&id>0?id:0,username,name}); }
 function notificationUsers(values) { return Object.freeze((values||[]).map(notificationUser).filter(item=>item.id||item.username)); }
-function projectNameForMr(mr) { return cardText(mr?.references?.full||mr?.path_with_namespace||mr?.project?.path_with_namespace||mr?.project?.name||'',240).replace(/!\d+$/,''); }
+function projectNameForMr(mr) { return technicalText(mr?.references?.full||mr?.path_with_namespace||mr?.project?.path_with_namespace||mr?.project?.name||'',240).replace(/!\d+$/,''); }
 function cardPath(value,max=220) { return String(value||'').replace(/[\u0000-\u001f\u007f]/g,' ').replace(/\s+/g,' ').trim().replace(/([\\`*~\[\](){}|<>])/g,'\\$1').slice(0,max); }
-function coverageGapDetails(snapshot) { return Object.freeze((snapshot?.files||[]).filter(file=>file.coverageState==='coverage_gap').map(file=>Object.freeze({path:cardPath(file.path||'<unknown>',220),reasonCode:String(file.skippedReason||'unknown'),reason:cardText(file.skippedReason||'unknown',80),tooLarge:file.too_large===true,collapsed:file.collapsed===true,diffAvailable:typeof file.diff==='string'&&file.diff.length>0}))); }
+function coverageGapDetails(snapshot) { return Object.freeze((snapshot?.files||[]).filter(file=>file.coverageState==='coverage_gap').map(file=>Object.freeze({path:technicalText(file.path||'<unknown>',220),reasonCode:String(file.skippedReason||'unknown'),reason:technicalText(file.raw_diff_fallback&&file.raw_diff_fallback.status!=='available'?String(file.skippedReason||'unknown')+' / '+file.raw_diff_fallback.status:file.skippedReason||'unknown',120),tooLarge:file.too_large===true,collapsed:file.collapsed===true,diffAvailable:typeof file.diff==='string'&&file.diff.length>0}))); }
 function eventForReview({ job, mr, snapshot, review, durationMs, topFindings = 3, occurredAt }) {
   const type = review.verdict === 'block' || review.verdict === 'incomplete' ? 'review.blocked' : 'review.completed',authorUser=notificationUser(mr?.author),reviewerUsers=notificationUsers(mr?.reviewers),assigneeUsers=notificationUsers(mr?.assignees),projectName=projectNameForMr(mr);
-  return Object.freeze({ type, occurredAt: canonicalUtc(occurredAt), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: cardText(mr?.title || snapshot?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers: Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: cardText(snapshot?.sourceBranch || job.source_branch || '', 200), targetBranch: cardText(snapshot?.targetBranch || mr?.target_branch || '', 200), headSha: cardText(snapshot?.headSha || job.head_sha || '', 64), verdict: cardText(review.verdict || '', 40), coverageComplete: review.coverageComplete !== false, reviewedFileCount:(snapshot?.files||[]).filter(file=>!file.skipped).length, coverageGaps:coverageGapDetails(snapshot), rejectedFindingCount:Math.max(0,Number(review.rejectedFindingCount||0)), findingCounts: counts(review.findings), findingCount: Number(review.findings?.length || 0), topFindings: (review.findings || []).slice(0, topFindings).map(finding => ({ severity: cardText(finding.severity, 20), title: cardText(finding.title, 180), file: cardText(finding.file, 300), line: Number(finding.line || 0), impact: cardText(finding.description || '', 200), url: cardUrl(finding.url || '') })), durationMs: Number(durationMs || 0) });
+  return Object.freeze({ type, occurredAt: canonicalUtc(occurredAt), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: technicalText(mr?.title || snapshot?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers: Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: technicalText(snapshot?.sourceBranch || job.source_branch || '', 200), targetBranch: technicalText(snapshot?.targetBranch || mr?.target_branch || '', 200), headSha: cardText(snapshot?.headSha || job.head_sha || '', 64), verdict: cardText(review.verdict || '', 40), coverageComplete: review.coverageComplete !== false, reviewedFileCount:(snapshot?.files||[]).filter(file=>!file.skipped).length, coverageGaps:coverageGapDetails(snapshot), rejectedFindingCount:Math.max(0,Number(review.rejectedFindingCount||0)), findingCounts: counts(review.findings), findingCount: Number(review.findings?.length || 0), topFindings: (review.findings || []).slice(0, topFindings).map(finding => ({ severity: cardText(finding.severity, 20), title: technicalText(finding.title, 180), file: technicalText(finding.file, 300), line: Number(finding.line || 0), impact: technicalText(finding.description || '', 600), url: cardUrl(finding.url || '') })), durationMs: Number(durationMs || 0) });
 }
 
 function eventForFailure(job, code) {
-  return Object.freeze({ type: 'review.failed', occurredAt: canonicalUtc(), projectId: Number(job.project_id), mrIid: Number(job.mr_iid), title: '', url: '', author: '', sourceBranch: cardText(job.source_branch || '', 200), targetBranch: '', headSha: cardText(job.head_sha || '', 64), verdict: 'failed', coverageComplete: false, findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0, errorCode: cardText(code || 'EUNKNOWN', 80) });
+  return Object.freeze({ type: 'review.failed', occurredAt: canonicalUtc(), projectId: Number(job.project_id), mrIid: Number(job.mr_iid), title: '', url: '', author: '', sourceBranch: technicalText(job.source_branch || '', 200), targetBranch: '', headSha: cardText(job.head_sha || '', 64), verdict: 'failed', coverageComplete: false, findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0, errorCode: cardText(code || 'EUNKNOWN', 80) });
 }
 
 function eventForReviewStarted(job, mr) {
   const authorUser=notificationUser(mr?.author),reviewerUsers=notificationUsers(mr?.reviewers),assigneeUsers=notificationUsers(mr?.assignees),projectName=projectNameForMr(mr);
-  return Object.freeze({ type: 'review.started', occurredAt: canonicalUtc(), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: cardText(mr?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers:Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: cardText(job.source_branch || mr?.source_branch || '', 200), targetBranch: cardText(mr?.target_branch || '', 200), headSha: cardText(job.head_sha || '', 64), verdict: 'running', findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0 });
+  return Object.freeze({ type: 'review.started', occurredAt: canonicalUtc(), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: technicalText(mr?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers:Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: technicalText(job.source_branch || mr?.source_branch || '', 200), targetBranch: technicalText(mr?.target_branch || '', 200), headSha: cardText(job.head_sha || '', 64), verdict: 'running', findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0 });
 }
 
 function identityFor(user, identities = []) { const id=Number(user?.id||0),username=String(user?.username||'').toLowerCase(); return identities.find(item=>(id&&Number(item.gitlabUserId)===id)||(username&&String(item.gitlabUsername||'').toLowerCase()===username))||null; }
@@ -213,7 +218,7 @@ function planNotificationActions(config, event, runKey, statusCardJobId = null) 
     const responsibilities=responsibilityApplies(event,route)?responsibleUsers(event,route,config.notificationIdentities):[];
     const localized={...event,_language:route.language||'zh-CN',_diagnosticsUrl:cardUrl(route.diagnosticsUrl),_mentions:responsibilities,_operationType:useStatusCard?'status_update':'one_shot',...(aggregateKey?{_aggregateKey:aggregateKey}:{}),...(aggregateUntil?{_aggregateUntil:aggregateUntil}:{})};
     actions.push({ routeName: route.name, provider: route.provider, secretRef: route.secretRef, eventType: event.type, dedupeKey: `${runKey}:${route.name}:${event.type}`, statusCardJobId: useStatusCard ? Number(statusCardJobId) : null, payload: useStatusCard ? { ...localized, _statusCardOperation: 'update', _statusCardJobId: Number(statusCardJobId) } : localized });
-    if(route.provider==='feishu_app'&&route.responsibility?.directMessage)for(const recipient of responsibilities){const direct={...localized,_mentions:[],_recipient:{type:'open_id',id:recipient.openId,name:recipient.name},_directMessage:true,_operationType:'one_shot'};actions.push({routeName:route.name,provider:route.provider,secretRef:route.secretRef,eventType:event.type,dedupeKey:`${runKey}:${route.name}:${event.type}:open_id:${recipient.openId}`,statusCardJobId:null,payload:direct});}
+    if(route.provider==='feishu_app'&&route.responsibility?.directMessage)for(const recipient of responsibilities){const direct={...localized,_mentions:[],_recipient:{type:'open_id',id:recipient.openId,name:recipient.name},_directMessage:true,_operationType:'one_shot'};delete direct._aggregateKey;delete direct._aggregateUntil;actions.push({routeName:route.name,provider:route.provider,secretRef:route.secretRef,eventType:event.type,dedupeKey:`${runKey}:${route.name}:${event.type}:open_id:${recipient.openId}`,statusCardJobId:null,payload:direct});}
   }
   return actions;
 }
@@ -272,14 +277,14 @@ function feishuFields(event) {
   }
   const findingCounts = event.findingCounts || counts([]);
   const fields = [];
-  if(event.projectName)fields.push({is_short:false,text:{tag:'lark_md',content:`**${en?'Repository':'仓库'}**\n${cardText(event.projectName,220)}`}});
+  if(event.projectName)fields.push({is_short:false,text:{tag:'plain_text',content:`${en?'Repository':'仓库'}\n${technicalText(event.projectName,220)}`}});
   if (event.projectId) fields.push({ is_short: true, text: { tag: 'lark_md', content: `**MR**\n!${Number(event.mrIid) || '-'}` } });
   fields.push({ is_short: true, text: { tag: 'lark_md', content: `**${en?'Verdict':'结论'}**\n${verdictLabel(event)}` } });
   if (event.author) fields.push({ is_short: true, text: { tag: 'lark_md', content: `**${en?'Author':'作者'}**\n${cardText(event.author, 80)}` } });
   const mentions=feishuMentionList(event._mentions); if(mentions)fields.push({is_short:true,text:{tag:'lark_md',content:`**${en?'Owner':'责任人'}**\n${mentions}`}});
   if (event.headSha) fields.push({ is_short: true, text: { tag: 'lark_md', content: `**${en?'Version':'版本'}**\n${cardText(event.headSha, 12)}` } });
-  if (event.sourceBranch || event.targetBranch) fields.push({ is_short: false, text: { tag: 'lark_md', content: `**${en?'Branch':'分支'}**\n${cardText(event.sourceBranch || '-', 100)} → ${cardText(event.targetBranch || '-', 100)}` } });
-  if (event.projectId) fields.push({ is_short: false, text: { tag: 'lark_md', content: `**${en?'Coverage':'覆盖'}**\n${coverageLabel(event)}` } });
+  if (event.sourceBranch || event.targetBranch) fields.push({ is_short: false, text: { tag: 'plain_text', content: `${en?'Branch':'分支'}\n${technicalText(event.sourceBranch || '-', 100)} → ${technicalText(event.targetBranch || '-', 100)}` } });
+  if (event.projectId) fields.push({ is_short: false, text: { tag: 'plain_text', content: `${en?'Coverage':'覆盖'}\n${coverageLabel(event)}` } });
   if (event.projectId) fields.push({ is_short: false, text: { tag: 'lark_md', content: `**${en?'Findings':'问题'}**\nCritical ${Number(findingCounts.critical || 0)} · High ${Number(findingCounts.high || 0)} · Medium ${Number(findingCounts.medium || 0)} · Low ${Number(findingCounts.low || 0)}` } });
   return fields;
 }
@@ -308,9 +313,27 @@ function summaryLines(event) {
   return lines;
 }
 
+// Only auxiliary events belong in the activity section; the current review
+// result is already represented by the card header and finding fields.
+function visibleActivity(event) {
+  const seen=new Set(),out=[];
+  for(const item of Array.isArray(event._activity)?event._activity:[]){
+    if(!item||typeof item.type!=='string')continue;
+    if(item.type.startsWith('review.')&&String(event.type||'').startsWith('review.')&&item.type===event.type)continue;
+    const key=JSON.stringify([item.type,item.status||'',item.identity||item.externalId||'',item.headSha||'',item.url||'',item.title||'']);
+    if(seen.has(key))continue;seen.add(key);out.push(item);
+  }
+  return out;
+}
+function activityLabel(item,en) {
+  const labels=en?{'gitlab.push.committed':'Code pushed','gitlab.pipeline.failed':'Pipeline failed','gitlab.pipeline.succeeded':'Pipeline succeeded','review.completed':'Review completed','review.blocked':'Review needs attention'}:{'gitlab.push.committed':'代码已推送','gitlab.pipeline.failed':'流水线失败','gitlab.pipeline.succeeded':'流水线成功','review.completed':'审查已完成','review.blocked':'审查需处理'};
+  const id=technicalText(item.externalId||'',40);
+  return (labels[item.type]||technicalText(item.type,60))+(id&&item.type.startsWith('gitlab.pipeline.')?' #'+id:'');
+}
+
 function feishuPayload(event, signature = null) {
   const elements = [],en=event._language==='en';
-  if (event.title) elements.push({ tag: 'div', text: { tag: 'lark_md', content: `**${cardText(event.title, 220)}**` } });
+  if (event.title) elements.push({ tag: 'div', text: { tag: 'plain_text', content: technicalText(event.title, 220) } });
   const fields = feishuFields(event);
   if (fields.length) elements.push({ tag: 'div', fields });
   const meta = [];
@@ -322,8 +345,8 @@ function feishuPayload(event, signature = null) {
   if (meta.length) elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: meta.join(' · ') }] });
   if (event.commits?.length) { const visible=event.commits.slice(0,3),details = visible.map((commit, index) => `${index + 1}. ${cardText(commit.shortSha || commit.sha, 12)}${commit.message ? ` · ${cardText(commit.message, 160)}` : ''}${commit.author ? ` · ${cardText(commit.author, 80)}` : ''}`),remaining=Math.max(0,Number(event.commitCount||event.commits.length)-visible.length); if (remaining) details.push(`… +${remaining} ${event._language==='en'?'more':'条未展开'}`); elements.push({ tag: 'div', text: { tag: 'lark_md', content: `${event._language==='en'?'Commits':'提交摘要'}\n${details.join('\n')}` } }); }
   if (event.jobs?.length) elements.push({ tag: 'div', text: { tag: 'lark_md', content: `${en?'Failed jobs':'失败任务'}\n${event.jobs.map((job, index) => `${index + 1}. ${cardText(job.stage || '-', 80)} · ${cardText(job.name, 120)} · ${cardText(job.failureReason || job.status, 160)}`).join('\n')}` } });
-  if (event.topFindings?.length) {const severityIcon={critical:'🔴',high:'🟠',medium:'🟡',low:'🔵',info:'⚪'};elements.push({ tag: 'div', text: { tag: 'lark_md', content: `${event._language==='en'?'Top findings':'重点问题'}\n${event.topFindings.map((finding,index)=>{const impact=finding.impact?`\n   ${event._language==='en'?'Impact':'影响'}：${finding.impact}`:'';return `${index+1}. ${severityIcon[finding.severity]||'⚪'} **${finding.severity.toUpperCase()}** · ${finding.title}\n   ${finding.file}:${finding.line}${impact}`;}).join('\n')}` } });}
-  if(event._activity?.length)elements.push({tag:'div',text:{tag:'lark_md',content:`${event._language==='en'?'Change activity':'本次变更动态'}\n${event._activity.slice(-5).map(item=>`• ${cardText(item.type,60)} · ${cardText(item.status||'-',40)}${item.title?` · ${cardText(item.title,100)}`:''}`).join('\n')}`}});
+  if (event.topFindings?.length) {const severityIcon={critical:'🔴',high:'🟠',medium:'🟡',low:'🔵',info:'⚪'};elements.push({ tag: 'div', text: { tag: 'plain_text', content: `${event._language==='en'?'Top findings':'重点问题'}\n${event.topFindings.map((finding,index)=>{const impact=finding.impact?`\n   ${event._language==='en'?'Impact':'影响'}：${technicalText(finding.impact,600)}`:'';return `${index+1}. ${severityIcon[finding.severity]||'⚪'} ${technicalText(finding.severity,20).toUpperCase()} · ${technicalText(finding.title,180)}\n   ${technicalText(finding.file,300)}:${Number(finding.line)||0}${impact}`;}).join('\n')}` } });}
+  const activity=visibleActivity(event);if(activity.length)elements.push({tag:'div',text:{tag:'plain_text',content:`${en?'Change activity':'本次变更动态'}\n${activity.slice(-5).map(item=>'• '+activityLabel(item,en)).join('\n')}`}});
   const actions=[];
   if(event.url){const label=event.flowKind==='pipeline'?(event._language==='en'?'View Pipeline':'查看流水线'):event.flowKind==='commit_push'?(event._language==='en'?'View Compare':'查看代码比较'):String(event.type||'').startsWith('gitlab.')?(event._language==='en'?'View GitLab':'查看 GitLab'):(event._language==='en'?'View Merge Request':'查看合并请求');actions.push({tag:'button',text:{tag:'plain_text',content:label},url:event.url,type:'primary'});}
   const failedJob=event.jobs?.find(job=>job.url);if(failedJob)actions.push({tag:'button',text:{tag:'plain_text',content:event._language==='en'?'View Failed Job':'查看失败任务'},url:failedJob.url,type:'default'});
@@ -352,11 +375,11 @@ function wecomPayload(event) {
       { keyname: en?'Duration':'耗时', value: event.durationMs ? `${(Number(event.durationMs) / 1000).toFixed(1)}s` : '-' }
     ];
   const publication=publicationLabel(event);if(publication)horizontal_content_list.push({keyname:en?'Publication':'发布',value:cardText(publication,56)});
-  const subject=event.projectName?`${cardText(event.projectName,80)} · ${cardText(event.title||event.sourceBranch||'',80)}`:cardText(event.title||event.sourceBranch||'',30);const card = { card_type: 'text_notice', source: { desc: 'Codex Review' }, main_title: { title: cardText(titleFor(event), 26), desc: cardText(subject, 112) }, horizontal_content_list, card_action: { type: 1, url: event.url || 'https://work.weixin.qq.com/' } };
-  if(event._activity?.length)card.sub_title_text=cardText(event._activity.slice(-4).map(item=>`${item.type}: ${item.status||'-'}`).join(' · '),112);
+  const subject=event.projectName?`${technicalText(event.projectName,80)} · ${technicalText(event.title||event.sourceBranch||'',80)}`:technicalText(event.title||event.sourceBranch||'',30);const card = { card_type: 'text_notice', source: { desc: 'Codex Review' }, main_title: { title: cardText(titleFor(event), 26), desc: technicalText(subject, 112) }, horizontal_content_list, card_action: { type: 1, url: event.url || 'https://work.weixin.qq.com/' } };
+  const activity=visibleActivity(event);if(activity.length)card.sub_title_text=technicalText(activity.slice(-4).map(item=>activityLabel(item,en)).join(' · '),112);
   else if (event.commits?.length) card.sub_title_text = cardText(event.commits.slice(0,3).map((commit, index) => `${index + 1}. ${cardText(commit.shortSha || commit.sha, 12)}${commit.message ? ` ${cardText(commit.message, 80)}` : ''}`).concat(Number(event.commitCount||0)>3 ? [`+${Number(event.commitCount)-3} more`] : []).join(' · '), 112);
   else if (event.jobs?.length) card.sub_title_text = cardText(event.jobs.map((job, index) => `${index + 1}. ${job.stage || '-'}/${job.name}: ${job.failureReason || job.status}`).join(' · '), 112);
-  else if (event.topFindings?.length) card.sub_title_text = cardText(event.topFindings.map((finding, index) => `${index + 1}. [${finding.severity}] ${finding.title} ${finding.file}:${finding.line}`).join(' · '), 112);
+  else if (event.topFindings?.length) card.sub_title_text = technicalText(event.topFindings.map((finding, index) => `${index + 1}. [${finding.severity}] ${finding.title} ${finding.file}:${finding.line}`).join(' · '), 112);
   if (event.url) card.jump_list = [{ type: 1, url: event.url, title: en?(String(event.type || '').startsWith('gitlab.') ? 'View GitLab' : 'View MR'):(String(event.type || '').startsWith('gitlab.')?'查看 GitLab':'查看合并请求') }];
   return { msgtype: 'template_card', template_card: card };
 }

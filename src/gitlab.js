@@ -56,7 +56,40 @@ async getMergeRequest(projectId,iid){return(await this.request('GET',`/projects/
 async compareCommits(projectId,from,to){const data=(await this.request('GET',`/projects/${encodeProject(projectId)}/repository/compare`,{query:{from,to,straight:true}})).data,items=Array.isArray(data?.diffs)?data.diffs:[];return{items,complete:Boolean(data&&Array.isArray(data.diffs)&&data.compare_timeout!==true),compareTimeout:data?.compare_timeout===true,sameRef:data?.compare_same_ref===true,commitCount:Array.isArray(data?.commits)?data.commits.length:0};}
 async paginated(pathname,query={}){const items=[];let page=1;while(page<=this.config.gitlabMaxPages){const response=await this.request('GET',pathname,{query:{...query,per_page:100,page}});if(!Array.isArray(response.data)){const error=new Error('GitLab pagination response is not an array');error.code='EGITLABJSON';throw error;}items.push(...response.data);const next=nextPageFromHeaders(response.headers,page);if(next===0)return{items,complete:true};if(!next)return{items,complete:false};page=next;}return{items,complete:false};}
 async listMergeRequestDiffs(projectId,iid){const capabilities=await this.getCapabilities();if(capabilities.profile==='classic'){const response=await this.request('GET',`/projects/${encodeProject(projectId)}/merge_requests/${iid}/changes`),data=response.data;if(!data||!Array.isArray(data.changes))return{items:[],complete:false,overflow:null,profile:'classic',reason:'changes_response_invalid'};const overflow=data.overflow;return{items:data.changes,complete:overflow===false,overflow:typeof overflow==='boolean'?overflow:null,profile:'classic',reason:overflow===false?'complete':'changes_overflow_or_unknown'};}const result=await this.paginated(`/projects/${encodeProject(projectId)}/merge_requests/${iid}/diffs`);return{...result,profile:'modern'};}
-async recoverClassicEmptyDiffs(projectId,mr,diffResult,maxDiffBytes){if(diffResult?.profile!=='classic'||diffResult.complete!==true||diffResult.overflow!==false)return diffResult;const startSha=String(mr?.diff_refs?.start_sha||''),headSha=String(mr?.diff_refs?.head_sha||mr?.sha||'');if(!sha(startSha)||!sha(headSha))return diffResult;const items=[];for(const entry of diffResult.items||[]){const path=String(entry?.new_path||entry?.old_path||'');const candidate=typeof entry?.diff==='string'&&entry.diff.length===0&&!entry?.too_large&&!entry?.collapsed&&!entry?.generated_file&&!entry?.renamed_file&&!entry?.new_file&&!entry?.deleted_file&&safePath(path)&&classifyProviderDiffFile(entry)!=='binary';if(!candidate){items.push(entry);continue;}let fallback;try{const oldText=await this.getRepositoryFileRaw(projectId,path,startSha),newText=await this.getRepositoryFileRaw(projectId,path,headSha);fallback=oldText===null||newText===null?{status:'missing'}:createRawTextDiff({oldText,newText,maxDiffBytes});}catch{fallback={status:'read_failed'};}if(fallback.status==='available'){items.push({...entry,diff:fallback.diffText,raw_diff_fallback:{source:'gitlab-raw-file-fallback',status:'available',startSha,headSha,oldBytes:fallback.oldBytes,newBytes:fallback.newBytes,diffBytes:fallback.diffBytes}});}else items.push({...entry,raw_diff_fallback:{source:'gitlab-raw-file-fallback',status:fallback.status,oldBytes:Number(fallback.oldBytes||0),newBytes:Number(fallback.newBytes||0),diffBytes:Number(fallback.diffBytes||0)}});}return{...diffResult,items};}
+async recoverDiffs(projectId,mr,diffResult,maxDiffBytes){
+  if(!diffResult||!Array.isArray(diffResult.items))return diffResult;
+  const baseSha=String(mr?.diff_refs?.base_sha||''),startSha=String(mr?.diff_refs?.start_sha||''),headSha=String(mr?.diff_refs?.head_sha||mr?.sha||'');
+  if(!sha(baseSha)||!sha(startSha)||!sha(headSha))return diffResult;
+  const targetProjectId=Number(mr?.target_project_id||mr?.project_id||projectId),sourceProjectId=Number(mr?.source_project_id||mr?.project_id||projectId);
+  // Classic overflow can be retried through Gitaly, but only a complete
+  // response for the exact immutable MR version may replace enumeration.
+  if(diffResult.profile==='classic'&&!diffResult.complete&&Number(mr?.iid)>0){
+    try{
+      const {data}=await this.request('GET',`/projects/${encodeProject(projectId)}/merge_requests/${Number(mr.iid)}/changes`,{query:{access_raw_diffs:true}});
+      const refs=data?.diff_refs;
+      if(data?.overflow===false&&Array.isArray(data.changes)&&refs?.base_sha===baseSha&&refs?.start_sha===startSha&&refs?.head_sha===headSha)
+        diffResult={items:data.changes,complete:true,overflow:false,profile:'classic',reason:'complete'};
+    }catch{/* Keep original enumeration gap. */}
+  }
+  const items=[];let attempts=0;
+  for(const entry of diffResult.items){
+    const oldPath=String(entry?.old_path||''),newPath=String(entry?.new_path||'');
+    const candidate=(typeof entry?.diff!=='string'||!entry.diff.length||entry.too_large===true||entry.collapsed===true)&&!entry?.generated_file&&!(entry.new_file&&entry.deleted_file)&&safePath(oldPath)&&safePath(newPath)&&classifyProviderDiffFile(entry)!=='binary';
+    if(!candidate){items.push(entry);continue;}
+    let fallback;
+    if(attempts++>=32)fallback={status:'recovery_file_limit'};
+    else try{
+      const oldText=entry.new_file===true?'':await this.getRepositoryFileRaw(targetProjectId,oldPath,baseSha);
+      const newText=entry.deleted_file===true?'':await this.getRepositoryFileRaw(sourceProjectId,newPath,headSha);
+      fallback=oldText===null||newText===null?{status:'missing'}:createRawTextDiff({oldText,newText,maxDiffBytes});
+      if(fallback.status==='no_hunks'&&entry.renamed_file===true&&oldText===newText)fallback={...fallback,status:'verified_rename'};
+    }catch{fallback={status:'read_failed'};}
+    const evidence={source:'gitlab-raw-file-fallback',status:fallback.status,baseSha,startSha,headSha,oldBytes:Number(fallback.oldBytes||0),newBytes:Number(fallback.newBytes||0),diffBytes:Number(fallback.diffBytes||0)};
+    if(fallback.status==='available'||fallback.status==='verified_rename')items.push({...entry,diff:fallback.diffText||'',too_large:false,collapsed:false,raw_diff_fallback:evidence});
+    else items.push({...entry,raw_diff_fallback:evidence});
+  }
+  return{...diffResult,items};
+}
 listMergeRequestVersions(projectId,iid){return this.paginated(`/projects/${encodeProject(projectId)}/merge_requests/${iid}/versions`);}
 listMergeRequestPipelines(projectId,iid){return this.paginated(`/projects/${encodeProject(projectId)}/merge_requests/${iid}/pipelines`);}
 listProjectPipelines(projectId,{sha='',ref='',source=''}={}){return this.paginated(`/projects/${encodeProject(projectId)}/pipelines`,{sha,ref,source,order_by:'id',sort:'desc'});}
