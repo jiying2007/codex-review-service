@@ -34,3 +34,9 @@ test('chunk quality evidence stays under byte cap and reports truncation',()=>{
  assert.equal(result.truncated,true);
  assert.match(result.blocks.join('\n'),/impact node clipped/);
 });
+
+test('important quality evidence loss is distinguished from routine dependency clipping',()=>{
+ const chunk={index:0,files:[{path:'a.c'}],diffText:'@@ -1 +1 @@\n-x\n+y'};
+ const result=qualityContextForChunk({analyzerFindings:[{tool:'cppcheck',ruleId:'r',severity:'high',category:'correctness',file:'a.c',line:1,endLine:1,message:'x'.repeat(300),confidence:1}]},chunk,{maxBytes:1});
+ assert.equal(result.truncated,true);assert.equal(result.importantTruncated,true);
+});

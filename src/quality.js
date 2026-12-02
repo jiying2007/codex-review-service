@@ -240,18 +240,34 @@ function qualityContextForChunk(evidence,chunk,{maxBytes=32768}={}){
  // Recompute dependency signals from this actual chunk, not from those
  // global edges, or unrelated code would be repeated in each prompt.
  const signals=extractImpactSignals(String(chunk?.diffText||''));
- const blocks=[];let bytes=0,truncated=false;
- const append=value=>{
+ const blocks=[];let bytes=0,truncated=false,importantTruncated=false;
+ const append=(value,important=false)=>{
    const text=String(value||'');if(!text)return;
    const size=Buffer.byteLength(text,'utf8');
-   if(bytes+size>maxBytes){truncated=true;return;}
+   if(bytes+size>maxBytes){truncated=true;if(important)importantTruncated=true;return;}
    blocks.push(text);bytes+=size;
  };
  const profile=evidence?.profile;
  const pack=String(profile?.packName||'');
  const engineering=/^(security|cpp|embedded-linux|embedded-mcu|driver|kernel|realtime)$/.test(pack);
- if(chunk?.index===0||engineering)append(formatProfilePackEvidence(profile));
- else if(pack)append('TRUSTED REVIEW PROFILE: '+pack+'; primary check: '+String(profile?.checks?.[0]||''));
+ if(chunk?.index===0||engineering)append(formatProfilePackEvidence(profile),true);
+ else if(pack)append('TRUSTED REVIEW PROFILE: '+pack+'; primary check: '+String(profile?.checks?.[0]||''),true);
+ const structural=selectChunkStructuralEvidence({diff:String(chunk?.diffText||''),risk:evidence?.risk,functionImpact:evidence?.impact?.functionImpact});
+ const structuralEvidenceGaps=structural.reasons.filter(reason=>!['chunk_risk_limit','chunk_seed_limit','chunk_edge_limit'].includes(reason));
+ if(structural.truncated){truncated=true;importantTruncated=true;}
+ if(structural.seeds.length){
+   append('--- FUNCTION CALL CANDIDATES (UNTRUSTED LEXICAL EVIDENCE) ---\n'+
+     JSON.stringify({headSha:evidence?.impact?.sourceHeadSha||'',
+       verifiedResolution:false,seeds:structural.seeds,edges:structural.edges})+
+     '\n--- END FUNCTION CALL CANDIDATES ---',true);
+ }
+ if(structural.risk.length){
+   append('--- DETERMINISTIC RISK HINTS (NOT CERTIFIED DEFECTS) ---\n'+
+     JSON.stringify(structural.risk)+'\n--- END RISK HINTS ---',true);
+ }
+ const analyzers=(evidence?.analyzerFindings||[]).filter(item=>paths.has(item.file));
+ const analyzerBlock=formatAnalyzerEvidence(analyzers,{maxFindings:12,maxBytes:8192});
+ append(analyzerBlock.text,true);if(analyzers.length>12||analyzerBlock.truncated){truncated=true;importantTruncated=true;}
  const allRelated=(evidence?.impact?.nodes||[]).filter(node=>paths.has(node.path)||cheapScore(String(node.path||''),signals)>0);
  const related=allRelated.slice(0,4);if(allRelated.length>related.length)truncated=true;
  if(related.length){
@@ -265,29 +281,14 @@ function qualityContextForChunk(evidence,chunk,{maxBytes=32768}={}){
    }
    append('--- END CHUNK-RELATED IMPACT EVIDENCE ---');
  }
- const structural=selectChunkStructuralEvidence({diff:String(chunk?.diffText||''),risk:evidence?.risk,functionImpact:evidence?.impact?.functionImpact});
- const structuralEvidenceGaps=structural.reasons.filter(reason=>!['chunk_risk_limit','chunk_seed_limit','chunk_edge_limit'].includes(reason));
- if(structural.truncated)truncated=true;
- if(structural.seeds.length){
-   append('--- FUNCTION CALL CANDIDATES (UNTRUSTED LEXICAL EVIDENCE) ---\n'+
-     JSON.stringify({headSha:evidence?.impact?.sourceHeadSha||'',
-       verifiedResolution:false,seeds:structural.seeds,edges:structural.edges})+
-     '\n--- END FUNCTION CALL CANDIDATES ---');
- }
- if(structural.risk.length){
-   append('--- DETERMINISTIC RISK HINTS (NOT CERTIFIED DEFECTS) ---\n'+
-     JSON.stringify(structural.risk)+'\n--- END RISK HINTS ---');
- }
- const analyzers=(evidence?.analyzerFindings||[]).filter(item=>paths.has(item.file));
- const analyzerBlock=formatAnalyzerEvidence(analyzers,{maxFindings:12,maxBytes:8192});
- append(analyzerBlock.text);if(analyzers.length>12||analyzerBlock.truncated)truncated=true;
+
  // Global test recommendations remain visible in a bounded form to each chunk.
  const tests=(evidence?.testImpact?.recommendedTests||[]).slice(0,3);
  if(tests.length)append('--- TEST IMPACT CANDIDATES (NOT EXECUTED) ---\n'+tests.map(item=>
    '- '+String(item.path||item.id||'').slice(0,160)+' score='+Number(item.score||0)
  ).join('\n')+'\n--- END TEST IMPACT CANDIDATES ---');
  if(chunk?.index===0)append(formatAnalyzerMetadata(evidence?.analyzerMetadata||[]));
- return Object.freeze({blocks:Object.freeze(blocks),bytes,truncated,structuralEvidenceGaps:Object.freeze(structuralEvidenceGaps),
+ return Object.freeze({blocks:Object.freeze(blocks),bytes,truncated,importantTruncated,structuralEvidenceGaps:Object.freeze(structuralEvidenceGaps),
    relatedImpactNodes:related.length,relatedAnalyzerFindings:analyzers.length});
 }
 

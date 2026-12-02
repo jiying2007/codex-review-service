@@ -134,3 +134,17 @@ test('claim fact audit reports literal conflicts without deleting even high risk
  assert.equal(audit.findings.length,2);
  assert.deepEqual(audit.warnings.map(x=>x.index),[0]);
 });
+
+test('ordinary bounded context advisories do not masquerade as findings',()=>{
+ const snapshot={coverageComplete:true,advisories:['quality_context_clipped:chunk=0','context:context_file_limit'],files:[]};
+ assert.equal(consolidateReviews(snapshot,[],{...policy,forbiddenPathPrefixes:[],requireTestsForCodeChanges:false}).verdict,'pass');
+ assert.equal(consolidateReviews({...snapshot,advisories:['context:context_fetch_error']},[],{...policy,forbiddenPathPrefixes:[],requireTestsForCodeChanges:false}).verdict,'needs_attention');
+});
+
+test('renamed content with unverifiable hunks remains incomplete',()=>{
+ const diff='similarity index 80%\nrename from a.c\nrename to b.c';
+ const snapshot=buildSnapshot(mr,{complete:true,items:[{old_path:'a.c',new_path:'b.c',renamed_file:true,diff}]},policy);
+ assert.equal(snapshot.coverageComplete,false);
+ const empty=buildSnapshot(mr,{complete:true,items:[{old_path:'a.c',new_path:'a.c',new_file:true,diff:'',raw_diff_fallback:{status:'verified_empty_file'}}]},policy);
+ assert.equal(empty.coverageComplete,true);
+});
