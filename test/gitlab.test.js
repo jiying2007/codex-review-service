@@ -53,3 +53,22 @@ test('unknown file enumeration and failed reads remain incomplete',async()=>{
  const result=await client.recoverDiffs(7,{diff_refs:{base_sha:'a'.repeat(40),start_sha:'b'.repeat(40),head_sha:'c'.repeat(40)}},{profile:'modern',complete:false,items:[{old_path:'a.c',new_path:'a.c',too_large:true,diff:''}]},4096);
  assert.equal(result.complete,false);assert.equal(result.items[0].too_large,true);assert.equal(result.items[0].raw_diff_fallback.status,'missing');
 });
+
+test('modern incomplete enumeration is replaced only by an exact collected fixed version',async()=>{
+ const client=new GitLabClient(config()),base='a'.repeat(40),start='b'.repeat(40),head='c'.repeat(40),mr={iid:9,diff_refs:{base_sha:base,start_sha:start,head_sha:head}};
+ const known={old_path:'a.c',new_path:'a.c',diff:'@@ -1 +1 @@\n-a\n+b'},other={old_path:'b.c',new_path:'b.c',diff:'@@ -1 +1 @@\n-x\n+y'},v={id:42,base_commit_sha:base,start_commit_sha:start,head_commit_sha:head,state:'collected',real_size:'2'};
+ client.listMergeRequestVersions=async()=>({complete:true,items:[v]});
+ client.request=async(method,path)=>{assert.equal(method,'GET');assert.match(path,/\/versions\/42$/);return{data:{...v,diffs:[known,other]}};};
+ const input={profile:'modern',complete:false,items:[known]},result=await client.recoverDiffs(7,mr,input,4096);
+ assert.equal(result.complete,true);assert.equal(result.items.length,2);
+ client.request=async()=>({data:{...v,head_commit_sha:'d'.repeat(40),diffs:[known,other]}});
+ assert.equal((await client.recoverDiffs(7,mr,input,4096)).complete,false);
+});
+
+test('verified empty files, new and deleted text are not confused with unknown source',async()=>{
+ const client=new GitLabClient(config()),base='a'.repeat(40),start='b'.repeat(40),head='c'.repeat(40);
+ const mr={diff_refs:{base_sha:base,start_sha:start,head_sha:head}};
+ client.getRepositoryFileRaw=async(_id,path)=>path==='empty.c'?'':'line\n';
+ const result=await client.recoverDiffs(1,mr,{profile:'modern',complete:true,items:[{old_path:'empty.c',new_path:'empty.c',new_file:true,diff:''},{old_path:'new.c',new_path:'new.c',new_file:true,diff:''},{old_path:'deleted.c',new_path:'deleted.c',deleted_file:true,diff:''}]},4096);
+ assert.equal(result.items[0].raw_diff_fallback.status,'verified_empty_file');assert.match(result.items[1].diff,/^\+line$/m);assert.match(result.items[2].diff,/^-line$/m);
+});

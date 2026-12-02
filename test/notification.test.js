@@ -44,3 +44,8 @@ test('literal technical evidence preserves identifiers and hides duplicate curre
  const mixed=feishuPayload({...event,_activity:[pipeline,pipeline,{...pipeline,externalId:'9'}]}).card;
  assert.match(JSON.stringify(mixed),/流水线失败 #8/);assert.match(JSON.stringify(mixed),/流水线失败 #9/);assert.equal(JSON.stringify(mixed).split('流水线失败 #8').length,2);
 });
+
+test('failed diff reconstruction exposes a useful recovery status',()=>{
+ const event=eventForReview({job:{project_id:1,mr_iid:48},snapshot:{files:[{path:'src/api_dvr/api_dvr_file.c',coverageState:'coverage_gap',skippedReason:'unavailable_unknown',raw_diff_fallback:{status:'source_too_large'}}]},review:{verdict:'incomplete',coverageComplete:false,findings:[]}});
+ const text=JSON.stringify(feishuPayload(event));assert.match(text,/GitLab 未返回可审核 diff/);assert.match(text,/源文件超限/);assert.match(text,/api_dvr_file\.c/);
+});

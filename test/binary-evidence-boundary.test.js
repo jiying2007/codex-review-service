@@ -90,7 +90,7 @@ test('classic empty-diff fallback avoids raw requests for known binary paths',as
   let calls=0;
   const input={profile:'classic',complete:true,overflow:false,items:[{old_path:'firmware/image.BIN',new_path:'firmware/image.BIN',diff:''}]};
   const client={async getRepositoryFileRaw(){calls++;throw Error('binary fallback must not fetch');}};
-  const result=await GitLabClient.prototype.recoverClassicEmptyDiffs.call(client,7,mr,input,4096);
+  const result=await GitLabClient.prototype.recoverDiffs.call(client,7,mr,input,4096);
   assert.equal(calls,0);
   assert.deepEqual(result.items,input.items);
 });

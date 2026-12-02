@@ -16,9 +16,9 @@ async function buildReviewContext(gitlab,mr,chunk,config){
  const headSha=String(mr.diff_refs?.head_sha||mr.sha||''),baseSha=String(mr.diff_refs?.base_sha||'');
  for(const file of chunk.files){
    const sides=[];
-   if(!file.deleted_file&&sourceProjectId&&headSha&&file.new_path)
+   if(!file.deleted_file)
      sides.push({label:'SOURCE_HEAD',projectId:sourceProjectId,path:file.new_path,ref:headSha,lines:file.changedLines?.new||[]});
-   if(!file.new_file&&targetProjectId&&baseSha&&file.old_path)
+   if(!file.new_file)
      sides.push({label:'TARGET_BASE',projectId:targetProjectId,path:file.old_path,ref:baseSha,lines:file.changedLines?.old||[]});
    const key=JSON.stringify([file.old_path||'',file.new_path||'']);
    for(const side of sides)if(side.lines.length)slices.push({...side,key});
@@ -26,7 +26,8 @@ async function buildReviewContext(gitlab,mr,chunk,config){
  slices.sort((a,b)=>Number(b.label==='SOURCE_HEAD')-Number(a.label==='SOURCE_HEAD'));
  for(const side of slices){
      requested++;
-     const denied=reason=>omitted.push({path:side.path,side:side.label,reason});
+     const denied=reason=>omitted.push({path:side.path||'<unknown>',side:side.label,reason});
+     if(!side.projectId||!side.ref||!side.path){denied('context_identity_missing');continue;}
      if(!includedFiles.has(side.key)&&includedFiles.size>=config.maxContextFiles){denied('context_file_limit');continue;}
      let raw;
      try{raw=await gitlab.getRepositoryFileRaw(side.projectId,side.path,side.ref);}
