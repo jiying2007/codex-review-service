@@ -118,3 +118,24 @@ test('change aggregation never discards direct recipients or distinct review job
  add('run:1',{_operationType:'status_update',_statusCardJobId:1});add('run:1:dm',{_directMessage:true,_recipient:{type:'open_id',id:'ou_a'}});add('run:1:dm2',{_directMessage:true,_recipient:{type:'open_id',id:'ou_b'}});add('run:2',{_operationType:'status_update',_statusCardJobId:2});add('run:3',{headSha:'b'.repeat(40)});
  assert.equal(store.coalescePendingChangeActivities(),0);assert.equal(store.db.prepare('SELECT count(*) n FROM notification_outbox').get().n,5);
 }));
+
+// A webhook redelivery has the same delivery key; a distinct delivery is a
+// fresh judgment, even for the same snapshot. Reconciliation alone may
+// suppress a redundant scheduled job, never a requested fresh review.
+test('distinct webhook deliveries preserve fresh judgments for the same SHA',()=>withStore(store=>{
+ const refs={baseSha:'a'.repeat(40),startSha:'b'.repeat(40),headSha:'c'.repeat(40),sourceBranch:'feature',targetBranch:'main'};
+ const first=store.enqueue({projectId:1,mrIid:14,trigger:'open',dedupeKey:'event:delivery-1',headSha:refs.headSha,maxQueueDepth:10});
+ assert.equal(store.bindJobSnapshot(first,refs).status,'bound');
+ const second=store.enqueue({projectId:1,mrIid:14,trigger:'update',dedupeKey:'event:delivery-2',headSha:refs.headSha,maxQueueDepth:10});
+ assert.equal(store.bindJobSnapshot(second,refs).status,'bound');
+ const reconcile=store.enqueue({projectId:1,mrIid:14,trigger:'reconcile',dedupeKey:'reconcile:unique',headSha:refs.headSha,maxQueueDepth:10});
+ assert.equal(store.bindJobSnapshot(reconcile,refs).status,'duplicate');
+}));
+test('failed prior delivery is not authoritative reconciliation evidence',()=>withStore(store=>{
+ const refs={baseSha:'a'.repeat(40),startSha:'b'.repeat(40),headSha:'c'.repeat(40),sourceBranch:'feature',targetBranch:'main'};
+ const first=store.enqueue({projectId:1,mrIid:48,trigger:'open',dedupeKey:'event:failed',headSha:refs.headSha,maxQueueDepth:10});
+ assert.equal(store.bindJobSnapshot(first,refs).status,'bound');
+ store.finishJob(first,'failed','EGITLABHTTP');
+ const retry=store.enqueue({projectId:1,mrIid:48,trigger:'reconcile',dedupeKey:'reconcile:retry',headSha:refs.headSha,maxQueueDepth:10});
+ assert.equal(store.bindJobSnapshot(retry,refs).status,'bound');
+}));
