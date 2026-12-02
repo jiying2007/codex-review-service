@@ -4,16 +4,16 @@
 
 <!-- BEGIN GENERATED PRODUCT CONTRACT -->
 
-Codex Review Service **8.0.6** owns production operations and GitLab compatibility profiles while consuming the exact-pinned Safe Core quality/review platform. `product-contract.json` is the machine-checked product identity:
+Codex Review Service **8.0.7** owns production operations and GitLab compatibility profiles while consuming the exact-pinned Safe Core quality/review platform. `product-contract.json` is the machine-checked product identity:
 
 ```text
-Service 8.0.6
+Service 8.0.7
 DB Schema 12
 Config Schema 8
 Policy Schema 4
 Review Receipt 5
 Safe Contract 2
-Safe Core d5912e79a972406125d5f8b7196b2f25bcfca4b4
+Safe Core 1f7b476e3157569ebb61871ae20da4dc7a7d6e00
 Quality Platform 3
 Review Profile 1
 Profile Pack 1
