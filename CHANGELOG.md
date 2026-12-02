@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.0.7
+
+- Include PR #181's bounded immutable diff recovery across Classic and Modern GitLab, exact base/head source reconstruction, fixed-version enumeration recovery, and visible unresolved coverage reasons; never mark a failed reconstruction complete.
+- Preserve old/new source evidence identities and changed-line anchors, improve supplemental context priority and distinguish ordinary clipping from material evidence degradation.
+- Keep Feishu direct recipients, independent review jobs and commits separate during activity aggregation; preserve literal technical identifiers and hide redundant current-review activity without suppressing real review results.
+- Adopt immutable Safe Core 4.18.19 (`1f7b476e3157569ebb61871ae20da4dc7a7d6e00`), whose released runtime digest remains unchanged from 4.18.17 and whose active Family registry excludes the retired Diagnose and Debug repositories. Keep all active repository, release-integrity and security checks.
+- Preserve Database Schema 12 and Config Schema 8. No production deployment, live model quality improvement, or recovery of historical deleted outbox entries is implied; real MR and notification verification remains required.
+
 ## 8.0.6
 
 - Adopt verified immutable Safe Core 4.18.17 (`d5912e79a972406125d5f8b7196b2f25bcfca4b4`) and runtime digest `5e460dce9164dd1d54e9cdcfdbab5d911dfd788d0633539a0b70900f3553e3d7`, preserving the shared parser performance and binary-evidence fixes.

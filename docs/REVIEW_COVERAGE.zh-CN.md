@@ -7,12 +7,19 @@
 - 离线 Benchmark 输出使用真实数据集摘要；真实召回率、误报率和 Token 改善必须通过额外受控 Holdout 评测，不以静态测试冒充。
 
 
+## v8.0.7：Diff 恢复与通知专项整改
+
+- Classic 空 Diff、collapsed/too_large、Modern 缺失内容优先按固定 MR Base/Start/Head 身份恢复；旧侧取目标项目 Base，新侧取源项目 Head。Classic overflow 或 Modern 固定版本枚举恢复必须同时通过原始引用、完整性及文件清单证据验证，未证明完整的枚举仍为 coverage gap。
+- 本地文本重建先去除公共前后缀，再进行有界 LCS；单侧源文件上限 2 MiB、100,000 行，变化区域仍受 4096 行和矩阵预算限制。超过预算、读取失败、非文本与无法确认变更均保留明确恢复原因，绝不把未审文件计为完成。
+- 上下文优先取新侧窗口并按不同文件身份计数；关键结构/Analyzer 证据优先于可选依赖摘录。普通预算裁剪仍展示质量提示，重要证据缺失保留需关注或覆盖缺口。模型调用预算不放宽，不自动触发无限补审。
+- 飞书群卡、独立审核和责任人私聊隔离，技术标识符使用有界纯文本展示。上述能力以 PR #181 的回归和本版本正式发行证据为准；内网 GitLab 的历史 MR 仍须现场按相同版本复核。
+
 ## 五种不同的覆盖证据
 
 1. Provider completeness：验证 GitLab Classic overflow=false 或 Modern 分页与 versions.real_size，证明从 GitLab 枚举完整，不等同于模型审查完整。
 2. Diff coverage：已准入的文本文件与变更行需要逐项映射到待审 Chunk。策略排除、二进制和 rename-only 必须单独记录。
 3. Model coverage：仅当模型实际完成该 Chunk 的结构化审核，才算其变更行完成审查。预算中断、失败或未执行不能冒充完成。
-4. Context coverage：统计精确 SOURCE_HEAD / TARGET_START 的源码窗口请求、完成与遗漏；文件数、字节数、网络或缺文件都要说明原因。
+4. Context coverage：统计精确 SOURCE_HEAD / TARGET_BASE 的源码窗口请求、完成与遗漏；文件数、字节数、网络或缺文件都要说明原因。
 5. Semantic / analyzer evidence：每个 Chunk 获取相关的 Profile、依赖影响、CI Analyzer 与 Test Impact 推荐。测试推荐不意味着已执行；模型完整推理也不意味着 100% 缺陷召回。
 
 ## 本次实现

@@ -24,7 +24,7 @@ Review 成功完成时，GitLab publication actions 与 notification actions 在
 
 卡片完全由本地确定性 formatter 生成。飞书使用带状态色 Header 的 `interactive` card：MR 标题、结论、作者、短 HEAD、分支、问题数量以结构化字段展示，时间与耗时收敛到底部；只有阻断或失败场景才展开 Top Findings。企业微信使用 `text_notice` template card，并将 MR、结论、问题计数与耗时压缩为稳定字段，同时提供协议要求的 `card_action`。
 
-MR Title、Branch、Finding Title/File、Error Code 和系统 Detail 在进入 durable notification event 之前完成控制字符与卡片/Markdown 元字符净化；MR URL 只接受不含凭据与 fragment 的 HTTP(S) 地址。
+Review 标题、仓库路径、分支与 Finding 技术文本在有界纯文本卡片字段中保留原始标识符（例如 CONFIG_BCMDHD_DTS、dhd_gpio.c）；控制字符规范化，仍使用 Markdown 的字段保留严格净化。只有可信映射的责任人可产生有效 @ 标记。MR URL 只接受不含凭据与 fragment 的 HTTP(S) 地址。
 
 卡片只包含 Verdict、MR、短 HEAD、Severity 数量、耗时、最多 `topFindings` 条 Finding 与已有 MR 链接。不会推送 raw diff、Prompt、Secret、完整 Receipt，也不会让 AI 自由生成卡片文案。
 
@@ -40,7 +40,7 @@ Route 还支持 `branches`、`severities`、`authors`、`reviewers` 精确订阅
 
 `notifications.identities` 以 GitLab `gitlabUserId`（优先）或 `gitlabUsername` 精确映射到飞书 `feishuOpenId`；禁止按姓名猜测。`feishu_app` Route 可设置 `responsibility`：`order` 的默认优先级是 Reviewer → Assignee → Author，只有 `mentionEvents`、`mentionSeverities` 同时命中时才在最终群卡写入安全生成的 `@责任人`。`directMessage: true` 会对每位已映射责任人另投递一张终态只读私聊卡；它有独立 outbox 去重键，私聊失败不会影响群卡或 Review Verdict。
 
-私聊使用 `receive_id_type=open_id`，因此飞书应用必须具有向目标用户发送消息的权限，且目标用户必须在应用可用范围内。群卡通过 `job_id + route_name` 关联已持久化的 `message_id` 并执行 PATCH；Chat ID 继续从受保护的环境变量或文件解析；私聊不创建“审查中”卡片，也不会争用群卡 `message_id`。身份映射不包含密钥，但属于组织用户标识，日志和诊断输出必须脱敏。
+私聊使用 `receive_id_type=open_id`，因此飞书应用必须具有向目标用户发送消息的权限，且目标用户必须在应用可用范围内。群卡通过 `job_id + route_name` 关联已持久化的 `message_id` 并执行 PATCH；Chat ID 继续从受保护的环境变量或文件解析；私聊不创建“审查中”卡片，也不会争用群卡 `message_id`。私聊完全退出变更动态聚合，已有 pending 私聊同样隔离。群动态仅关联同一 Project/MR/Route/Provider/secretRef 和完整 Head SHA，不合并多个独立 Review 投递。当前 Review 结论已由卡片主体展示，不在动态中重复；只有其他真实事件才显示动态模块。身份映射不包含密钥，但属于组织用户标识，日志和诊断输出必须脱敏。
 
 Notifier 的 `provider_accepted` 表示飞书 API 已接受请求并创建消息会话，不表示用户客户端已读或一定弹出系统通知；飞书客户端的会话可见性、免打扰和应用通知设置由用户/管理员控制。
 
