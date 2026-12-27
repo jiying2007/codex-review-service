@@ -110,7 +110,9 @@ test('published release must attach evidence to all hashes and immutable assets'
   assert.match(release,/Require genuine same-SHA main CI Gate before immutable publication/);
   assert.match(release,/Block all Critical and fixable High findings on both platforms/);
 });
-test('frozen prerelease tag and ordinary main push require explicit release-retry',()=>{
+test('manual release preserves frozen tags and routes older sources through explicit release-retry',()=>{
+  assert.match(release,/\n  workflow_dispatch:/);
+  assert.doesNotMatch(release,/\n  push:/);
   assert.match(release,/tag_sha=\$\(RELEASE_TAG="\$tag" node -e/);
   assert.match(release,/Version \$tag is already pinned to prior commit/);
   assert.match(release,/use explicit \/release-retry \$tag/);

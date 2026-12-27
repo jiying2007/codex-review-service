@@ -88,7 +88,7 @@ Doctor reports the detected GitLab version and `classic`/`modern` provider profi
 
 ## Docker / Compose
 
-The release workflow publishes a canonical multi-architecture GHCR image, provenance, OCI SBOM/provenance metadata, `IMAGE_DIGEST.txt`, and a digest-pinned `compose.release.yaml`.
+Run **Release** manually on `main` after its same-commit `CI Gate` passes. The workflow publishes a canonical multi-architecture GHCR image, OCI SBOM and provenance, `IMAGE_DIGEST.txt`, and a digest-pinned `compose.release.yaml`. Use the owner-only `/release-retry vMAJOR.MINOR.PATCH` command to recover a release with an existing frozen tag.
 
 ```bash
 mkdir -p secrets

@@ -4,8 +4,6 @@ on:
     secrets:
       CODEX_SAFE_FAMILY_READ_TOKEN:
         required: false
-  schedule:
-    - cron: '11 5 * * 2'
   workflow_dispatch:
 permissions:
   contents: read
