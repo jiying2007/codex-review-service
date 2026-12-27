@@ -38,6 +38,18 @@ groups:
         labels: {severity: critical}
         annotations:
           summary: "GitLab status writes require reconciliation"
+      - alert: CodexReviewModelAuthenticationFailures
+        expr: codex_review_instance_model_reviewer_auth_failures_one_hour > 0 and on(job, edge_id, instance) codex_review_instance_model_reviewer_consecutive_failures > 0
+        for: 5m
+        labels: {severity: critical}
+        annotations:
+          summary: "Reviewer calls are failing and the last hour includes an authentication error"
+      - alert: CodexReviewModelRepeatedFailures
+        expr: codex_review_instance_model_reviewer_consecutive_failures >= 3
+        for: 5m
+        labels: {severity: warning}
+        annotations:
+          summary: "Three or more consecutive reviewer calls failed"
       - alert: CodexReviewEdgeTargetMissing
         expr: absent(up{job="codex-review-sharded-edge"})
         for: 2m

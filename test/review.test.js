@@ -71,6 +71,8 @@ test('model finding line positions reject rounding and out-of-chunk end ranges',
  const snapshot=buildSnapshot(mr,{complete:true,items:[{old_path:'motor.c',
    new_path:'motor.c',diff:'@@ -2,2 +2,2 @@\n-a\n-b\n+c\n+d'}]},
    {...policy,maxDiffBytes:4096,maxReviewChunks:2});
+ const prompt=buildPrompt(snapshot,snapshot.chunks[0],policy);
+ assert.match(prompt,/"file":"motor\.c","old":\[\[2,3\]\],"new":\[\[2,3\]\]/);
  const base={severity:'high',category:'correctness',file:'motor.c',side:'new',
    line:2,endLine:3,title:'Risk',description:'Evidence-based concern',
    suggestion:'Repair',confidence:0.9,rootCauseKey:'',claimClass:''};
@@ -80,6 +82,7 @@ test('model finding line positions reject rounding and out-of-chunk end ranges',
    const bad=validateChunkResult({findings:[{...base,...change}]},snapshot.chunks[0],policy);
    assert.equal(bad.findings.length,0,JSON.stringify(change));
    assert.equal(bad.rejected,1);
+   assert.equal(Object.values(bad.rejectedReasons).reduce((sum,count)=>sum+count,0),1);
  }
 });
 

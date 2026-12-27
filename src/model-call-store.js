@@ -2,6 +2,10 @@
 
 const {observedUsage}=require('./model-usage');
 
+const REVIEWER_RESULTS=`role='reviewer' AND (outcome='succeeded' OR
+  (outcome='failed' AND error_code NOT IN ('ECANCELLED','ESUPERSEDED','ESHUTDOWN','ERUNNERBUSY')))`;
+const AUTH_FAILURE_CODES="'ECODEX_AUTH','ECODEXAUTH','ECODEX_CREDENTIAL'";
+
 const MODEL_CALL_SCHEMA=`
   CREATE TABLE model_calls(
     id INTEGER PRIMARY KEY AUTOINCREMENT,
@@ -46,6 +50,23 @@ class ModelCallStore{
     this.db.prepare("UPDATE model_calls SET outcome='unknown',error_code='ESERVICERESTART',finished_at=? WHERE outcome='started'").run(now);
     return jobs;
   });}
+  health(now=Date.now()){
+    const since=new Date(now-60*60*1000).toISOString();
+    const recent=this.db.prepare(`SELECT COUNT(*) attempts,COALESCE(SUM(outcome='failed'),0) failures,
+      COALESCE(SUM(outcome='failed' AND error_code IN (${AUTH_FAILURE_CODES})),0) authFailures
+      FROM model_calls WHERE started_at>=? AND ${REVIEWER_RESULTS}`).get(since);
+    const outcomes=this.db.prepare(`SELECT outcome,error_code FROM
+      (SELECT role,outcome,error_code,finished_at,id FROM model_calls ORDER BY id DESC LIMIT 200)
+      WHERE ${REVIEWER_RESULTS} ORDER BY finished_at DESC,id DESC`).all();
+    const firstSuccess=outcomes.findIndex(row=>row.outcome==='succeeded');
+    const consecutiveFailures=firstSuccess<0?outcomes.length:firstSuccess;
+    const lastSuccess=this.db.prepare("SELECT MAX(finished_at) finished_at FROM model_calls WHERE role='reviewer' AND outcome='succeeded'").get()?.finished_at;
+    return {
+      state:outcomes[0]?.outcome==='failed'?'degraded':lastSuccess?'available':'unknown',
+      ...recent,consecutiveFailures,
+      lastSuccessTimestampSeconds:lastSuccess?Math.floor(Date.parse(lastSuccess)/1000):0
+    };
+  }
   budgetUsageSince(projectId,since){
     const row=this.db.prepare(`SELECT COALESCE(SUM(tokens),0) tokens FROM (
       SELECT CASE WHEN c.usage_known=1 THEN c.input_tokens+c.output_tokens ELSE c.estimated_tokens END tokens
