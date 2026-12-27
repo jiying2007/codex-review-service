@@ -65,6 +65,32 @@ test('modern incomplete enumeration is replaced only by an exact collected fixed
  assert.equal((await client.recoverDiffs(7,mr,input,4096)).complete,false);
 });
 
+test('classic complete enumeration with 142 blank diffs uses one exact raw batch and preserves available rows',async()=>{
+ const client=new GitLabClient(config()),refs={base_sha:'a'.repeat(40),start_sha:'b'.repeat(40),head_sha:'c'.repeat(40)};
+ const valid='@@ -1 +1 @@\n-old\n+new';
+ const items=Array.from({length:143},(_,index)=>({old_path:`src/${index}.c`,new_path:`src/${index}.c`,diff:index===0?valid:''}));
+ let requests=0,rawReads=0;
+ client.request=async(method,path,options)=>{
+   requests++;
+   assert.equal(method,'GET');assert.match(path,/\/changes$/);assert.equal(options.query.access_raw_diffs,true);
+   return{data:{overflow:false,diff_refs:refs,changes:items.map((row,index)=>({...row,diff:index===0?'':valid}))}};
+ };
+ client.getRepositoryFileRaw=async()=>{rawReads++;return null;};
+ const result=await client.recoverDiffs(7,{iid:42,diff_refs:refs},{profile:'classic',complete:true,overflow:false,items},4096);
+ assert.equal(requests,1);assert.equal(rawReads,0);
+ assert.equal(result.items.length,143);assert.equal(result.items[0].diff,valid);
+ assert.equal(result.items.filter(row=>row.raw_diff_fallback?.source==='gitlab-classic-raw-diffs').length,142);
+});
+
+test('classic raw batch rejects a different file manifest even when refs and count match',async()=>{
+ const client=new GitLabClient(config()),refs={base_sha:'a'.repeat(40),start_sha:'b'.repeat(40),head_sha:'c'.repeat(40)};
+ const items=['a.c','b.c'].map(path=>({old_path:path,new_path:path,diff:''}));
+ client.request=async()=>({data:{overflow:false,diff_refs:refs,changes:[items[0],{old_path:'c.c',new_path:'c.c',diff:'@@ -1 +1 @@\n-a\n+b'}]}});
+ client.getRepositoryFileRaw=async()=>null;
+ const result=await client.recoverDiffs(7,{iid:17,diff_refs:refs},{profile:'classic',complete:true,overflow:false,items},4096);
+ assert.deepEqual(result.items.map(row=>[row.new_path,row.raw_diff_fallback.status]),[['a.c','missing'],['b.c','missing']]);
+});
+
 test('verified empty files, new and deleted text are not confused with unknown source',async()=>{
  const client=new GitLabClient(config()),base='a'.repeat(40),start='b'.repeat(40),head='c'.repeat(40);
  const mr={diff_refs:{base_sha:base,start_sha:start,head_sha:head}};

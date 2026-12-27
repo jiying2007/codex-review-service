@@ -62,38 +62,63 @@ async recoverDiffs(projectId,mr,diffResult,maxDiffBytes,signal=null){
   const baseSha=String(mr?.diff_refs?.base_sha||''),startSha=String(mr?.diff_refs?.start_sha||''),headSha=String(mr?.diff_refs?.head_sha||mr?.sha||'');
   if(!sha(baseSha)||!sha(startSha)||!sha(headSha))return diffResult;
   const targetProjectId=Number(mr?.target_project_id||mr?.project_id||projectId),sourceProjectId=Number(mr?.source_project_id||mr?.project_id||projectId);
-  // Classic overflow can be retried through Gitaly, but only a complete
-  // response for the exact immutable MR version may replace enumeration.
-  if(diffResult.profile==='classic'&&!diffResult.complete&&Number(mr?.iid)>0){
+  const needsText=entry=>typeof entry?.diff!=='string'||!entry.diff.length||entry.too_large===true||entry.collapsed===true||
+    (entry.renamed_file===true&&!/^@@ /m.test(entry.diff)&&!/^similarity index 100%$/m.test(entry.diff));
+  const recoverable=entry=>needsText(entry)&&!entry?.generated_file&&!(entry?.new_file&&entry?.deleted_file)&&
+    safePath(entry?.old_path)&&safePath(entry?.new_path)&&classifyProviderDiffFile(entry)!=='binary';
+  const identity=row=>JSON.stringify([row?.old_path,row?.new_path]);
+  const batchThreshold=diffResult.profile==='classic'?2:8;
+  const needsBatch=!diffResult.complete||diffResult.items.filter(recoverable).length>=batchThreshold;
+  const mergeBatch=(rows,source)=>{
+    if(!Array.isArray(rows)||!rows.every(row=>safePath(row?.old_path)&&safePath(row?.new_path)))return null;
+    const prior=new Map(diffResult.items.map(row=>[identity(row),row]));
+    const listed=new Set(rows.map(identity));
+    if(prior.size!==diffResult.items.length||listed.size!==rows.length||
+       (diffResult.complete&&listed.size!==prior.size)||[...prior.keys()].some(key=>!listed.has(key)))return null;
+    return rows.map(row=>{
+      const previous=prior.get(identity(row));
+      if(!previous)return row;
+      if(!recoverable(previous)||needsText(row)||
+         ['new_file','deleted_file','renamed_file'].some(key=>Boolean(previous[key])!==Boolean(row[key])))return previous;
+      return {...previous,diff:row.diff,too_large:false,collapsed:false,
+        raw_diff_fallback:{source,status:'available',baseSha,startSha,headSha,diffBytes:Buffer.byteLength(row.diff,'utf8')}};
+    });
+  };
+  // Recover complete enumeration and bulk text from the same immutable MR version.
+  if(diffResult.profile==='classic'&&needsBatch&&Number(mr?.iid)>0){
     try{
       const {data}=await this.request('GET',`/projects/${encodeProject(projectId)}/merge_requests/${Number(mr.iid)}/changes`,{query:{access_raw_diffs:true}});
       const refs=data?.diff_refs;
-      if(data?.overflow===false&&Array.isArray(data.changes)&&refs?.base_sha===baseSha&&refs?.start_sha===startSha&&refs?.head_sha===headSha)
-        diffResult={items:data.changes,complete:true,overflow:false,profile:'classic',reason:'complete'};
-    }catch{/* Keep original enumeration gap. */}
+      signal?.throwIfAborted();
+      if(data?.overflow===false&&refs?.base_sha===baseSha&&refs?.start_sha===startSha&&refs?.head_sha===headSha){
+        const recovered=mergeBatch(data.changes,'gitlab-classic-raw-diffs');
+        if(recovered)diffResult={items:recovered,complete:true,overflow:false,profile:'classic',reason:'complete'};
+      }
+    }catch{signal?.throwIfAborted();}
   }
-  if(diffResult.profile==='modern'&&!diffResult.complete&&Number(mr?.iid)>0){
+  if(diffResult.profile==='modern'&&needsBatch&&Number(mr?.iid)>0){
     try{
       const versions=await this.listMergeRequestVersions(projectId,Number(mr.iid));
+      signal?.throwIfAborted();
       const matchesVersion=v=>v?.base_commit_sha===baseSha&&v?.start_commit_sha===startSha&&v?.head_commit_sha===headSha;
       const version=versions.complete&&versions.items.find(v=>matchesVersion(v)&&v.state==='collected');
       const expected=version?normalizeDiffVersionSize(version.real_size):null,versionId=Number(version?.id);
       if(expected!==null&&Number.isSafeInteger(versionId)&&versionId>0){
         const {data}=await this.request('GET',`/projects/${encodeProject(projectId)}/merge_requests/${Number(mr.iid)}/versions/${versionId}`);
-        const identity=row=>JSON.stringify([row?.old_path,row?.new_path]);
-        const listed=Array.isArray(data?.diffs)?new Set(data.diffs.map(identity)):new Set();
+        signal?.throwIfAborted();
         if(Number(data?.id)===versionId&&matchesVersion(data)&&data.state==='collected'&&normalizeDiffVersionSize(data.real_size)===expected&&
-          Array.isArray(data.diffs)&&data.diffs.length===expected&&listed.size===expected&&data.diffs.every(row=>safePath(row?.old_path)&&safePath(row?.new_path))&&diffResult.items.every(row=>listed.has(identity(row))))
-          diffResult={items:data.diffs,complete:true,profile:'modern',reason:'complete'};
+          Array.isArray(data.diffs)&&data.diffs.length===expected){
+          const recovered=mergeBatch(data.diffs,'gitlab-fixed-version-diffs');
+          if(recovered)diffResult={items:recovered,complete:true,profile:'modern',reason:'complete'};
+        }
       }
-    }catch{/* Preserve the original enumeration gap. */}
+    }catch{signal?.throwIfAborted();}
   }
   const items=[];let attempts=0;
   for(const entry of diffResult.items){
     signal?.throwIfAborted();
     const oldPath=String(entry?.old_path||''),newPath=String(entry?.new_path||'');
-    const candidate=(typeof entry?.diff!=='string'||!entry.diff.length||entry.too_large===true||entry.collapsed===true||(entry.renamed_file===true&&!/^@@ /m.test(entry.diff)&&!/^similarity index 100%$/m.test(entry.diff)))&&!entry?.generated_file&&!(entry.new_file&&entry.deleted_file)&&safePath(oldPath)&&safePath(newPath)&&classifyProviderDiffFile(entry)!=='binary';
-    if(!candidate){items.push(entry);continue;}
+    if(!recoverable(entry)||entry.raw_diff_fallback){items.push(entry);continue;}
     let fallback;
     if(attempts++>=32)fallback={status:'recovery_file_limit'};
     else try{
