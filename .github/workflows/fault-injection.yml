@@ -1,6 +1,9 @@
 name: Fault Injection
 on:
   workflow_call:
+    secrets:
+      CODEX_SAFE_FAMILY_READ_TOKEN:
+        required: false
   schedule:
     - cron: '11 5 * * 2'
   workflow_dispatch:
@@ -17,7 +20,10 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1
         with:
           persist-credentials: false
-          submodules: recursive
+      - name: Check out the admitted Core release
+        uses: ./.github/actions/checkout-core
+        with:
+          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: 22.22.2
