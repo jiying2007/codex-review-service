@@ -2,8 +2,6 @@ name: Release
 
 on:
   workflow_dispatch:
-  push:
-    branches: [main]
   issue_comment:
     types: [created]
 
@@ -17,7 +15,7 @@ concurrency:
 jobs:
   prepare:
     name: Prepare release
-    if: github.event_name != 'issue_comment' || (((github.event.comment.body == '/release-retry') || startsWith(github.event.comment.body, '/release-retry ')) && github.event.comment.author_association == 'OWNER')
+    if: (github.event_name == 'workflow_dispatch' && github.ref == 'refs/heads/main') || (github.event_name == 'issue_comment' && ((github.event.comment.body == '/release-retry') || startsWith(github.event.comment.body, '/release-retry ')) && github.event.comment.author_association == 'OWNER')
     runs-on: ubuntu-latest
     outputs:
       version: ${{ steps.version.outputs.version }}
@@ -32,7 +30,6 @@ jobs:
       - id: version
         env:
           GH_TOKEN: ${{ github.token }}
-          GITHUB_EVENT_BEFORE: ${{ github.event.before }}
           RELEASE_RETRY_REQUEST: ${{ github.event.comment.body }}
         shell: bash
         run: |
@@ -99,24 +96,13 @@ jobs:
             [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
             tag="v${version}"
             release_sha="$GITHUB_SHA"
-            if [[ "$GITHUB_EVENT_NAME" == "push" ]]; then
-              previous_version=""
-              if [[ "$GITHUB_EVENT_BEFORE" =~ ^[0-9a-f]{40}$ && ! "$GITHUB_EVENT_BEFORE" =~ ^0+$ ]]; then
-                previous_version=$(git show "${GITHUB_EVENT_BEFORE}:package.json" 2>/dev/null | node -e "let s='';process.stdin.setEncoding('utf8');process.stdin.on('data',c=>s+=c);process.stdin.on('end',()=>{try{process.stdout.write(JSON.parse(s).version||'')}catch{}})" || true)
-              fi
-              if [[ "$previous_version" == "$version" ]]; then
-                if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
-                  publish=false
-                else
-                  # No published Release yet. A pre-existing tag may already bind
-                  # this version to an earlier commit. Never retarget it from a
-                  # later ordinary main push; require explicit frozen-tag retry.
-                  tag_sha=$(RELEASE_TAG="$tag" node -e 'const {getTag}=require("./scripts/ensure-immutable-release-tag");getTag(process.env.RELEASE_TAG,process.env.GH_TOKEN).then(sha=>process.stdout.write(sha||"")).catch(e=>{console.error(String(e.code||"ETAGREAD")+": source tag lookup failed");process.exitCode=2;});')
-                  if [[ -n "$tag_sha" && "$tag_sha" != "$GITHUB_SHA" ]]; then
-                    publish=false
-                    echo "Version $tag is already pinned to prior commit $tag_sha; use explicit /release-retry $tag after required validation." >> "$GITHUB_STEP_SUMMARY"
-                  fi
-                fi
+            if gh release view "$tag" --repo "$GITHUB_REPOSITORY" >/dev/null 2>&1; then
+              publish=false
+            else
+              tag_sha=$(RELEASE_TAG="$tag" node -e 'const {getTag}=require("./scripts/ensure-immutable-release-tag");getTag(process.env.RELEASE_TAG,process.env.GH_TOKEN).then(sha=>process.stdout.write(sha||"")).catch(e=>{console.error(String(e.code||"ETAGREAD")+": source tag lookup failed");process.exitCode=2;});')
+              if [[ -n "$tag_sha" && "$tag_sha" != "$release_sha" ]]; then
+                echo "Version $tag is already pinned to prior commit $tag_sha; use explicit /release-retry $tag after required validation." >&2
+                exit 1
               fi
             fi
           fi
