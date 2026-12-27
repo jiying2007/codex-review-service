@@ -59,7 +59,9 @@
 
 - `prepare=skipped`、`publish=skipped`：无匹配的有效发布请求；正常结束且不伪造发行记录
 - `prepare=success`、`publish=skipped`，并且原始意图 `publish=false`：普通无发布推送；完整性检查标记不适用
-- `prepare=success`、`publish=success`，并且最终 `Publish immutable GitHub Release` 步骤真的成功且原始意图 `publish=true`：调用原 Core `consumer-release-integrity.yml`，以**实际发行源码 SHA**校验 immutable tag、assets 与来源证明
+- `prepare=success`、`publish=success`，并且最终 `Publish immutable GitHub Release` 步骤真的成功且原始意图 `publish=true`：由 Service 仓库的 Release Integrity 作业以**实际发行源码 SHA**校验 immutable tag、assets 与来源证明。
+
+公开的 Service 仓库通过 `CODEX_SAFE_FAMILY_READ_TOKEN` 在可信作业中检出私有 Safe Core。该凭据只需 Core 仓库的 `Contents: Read` 权限。检出仍逐项核对 Gitlink、产品契约、不可变发行与标签提交。公开 Benchmark 产物保留 Service 源码和 Core 提交号。
 - 来源 Job 缺失、重复、失败、签名意图缺失/不一致、验证失败：`Release Integrity Gate` 必须失败；不能返回绿色的“无发布”
 
 对于受支持的 `/release-retry`，原始 Release workflow 的 HEAD 与实际被恢复的 immutable tag SHA 可能不同，必须使用**来源作业记录的发行 SHA**，不能拿当前 main SHA 硬套旧 tag。保留产品版本、Node 全量、OCI、SBOM、provenance、Trivy Critical、签名/不可变资产和生产回滚要求，不修改批准边界。
@@ -91,7 +93,7 @@
 独立维护者零额外付费的受控替代分成两个不同、不能混为同等签名的证据：
 
 1. Buildx 使用 `--provenance=mode=max --sbom=true`，在 GHCR digest 对应的 OCI index 中真实附带 linux/amd64、linux/arm64 的 BuildKit provenance/SBOM。正式 Publisher 必须从仓库按 `image@sha256:digest` 重读真实索引、双平台 attestation manifest、SLSA/SPDX 数据并生成 `BUILD_EVIDENCE.json`（绑定源码 SHA、镜像 digest、索引与证据 SHA256）。**这是 digest-bound 的构建元数据，非独立身份签名**，不得称为 GitHub Actions Attestation PASS。
-2. 仓库启用 [GitHub Immutable Releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) 后，正式 GitHub Release 自动产生独立的**发行级**签名证明，绑定 tag、commit 和每个发布资产。新 `BUILD_EVIDENCE.json` 一并列入 `SHA256SUMS`、Actions artifact 和 Release assets。现有独立下游 `consumer-release-integrity.yml` 必须实际完成 `gh release verify` 与全部 `gh release verify-asset`，失败不得标记 Release 合格。
+2. 仓库启用 [GitHub Immutable Releases](https://docs.github.com/en/code-security/concepts/supply-chain-security/immutable-releases) 后，正式 GitHub Release 自动产生独立的**发行级**签名证明，绑定 tag、commit 和每个发布资产。新 `BUILD_EVIDENCE.json` 一并列入 `SHA256SUMS`、Actions artifact 和 Release assets。独立下游 Release Integrity 必须完成 `gh release verify` 与全部 `gh release verify-asset`，通过后才可标记 Release 合格。
 
 以上**发行级签名不能冒充 Actions 构建级签名**。如未来私仓具备 GitHub Enterprise Artifact Attestations 资格，公共/受支持仓库保留原 `actions/attest-build-provenance` 的额外两层身份签发。私有当前模式通过显式 `if` 跳过不可用的构建证明，但始终运行真实 BuildKit/安全/签名后验门禁；版本 Tag 已存在且对应旧精确 SHA 时，新 main push 不得偷偷 retarget，必须通过有管理员权限的 `/release-retry v7.6.2` 对原 SHA 进行新流程验收。
 

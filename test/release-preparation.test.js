@@ -32,11 +32,14 @@ test('real prepare command updates both product identities in an isolated copy',
  assert.equal(contract.serviceVersion,'8.0.99');assert.equal(contract.productVersion,'8.0.99');
  assert.equal(JSON.parse(fs.readFileSync(path.join(dir,'package-lock.json'),'utf8')).packages[''].version,'8.0.99');
 });
-test('preparation uses trusted main, owner admission and create-only refs without merges or PATs',()=>{
+test('preparation uses trusted main, scoped Core checkout and the workflow token for create-only refs',()=>{
  const workflow=fs.readFileSync('.github/workflows/release-prepare.yml','utf8');
  const script=fs.readFileSync('scripts/prepare-release-branch.js','utf8');
  assert.match(workflow,/github.actor == github.repository_owner/);assert.match(workflow,/ref: main/);
- assert.match(workflow,/persist-credentials: false/);assert.doesNotMatch(workflow,/pull_request_target|schedule:|secrets\./);
+ assert.match(workflow,/persist-credentials: false/);assert.doesNotMatch(workflow,/pull_request_target|schedule:/);
+ assert.deepEqual([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]),['CODEX_SAFE_FAMILY_READ_TOKEN']);
+ assert.match(workflow,/uses: \.\/\.github\/actions\/checkout-core\s+with:\s+read-token: \$\{\{ secrets\.CODEX_SAFE_FAMILY_READ_TOKEN \}\}/);
+ assert.match(workflow,/GH_TOKEN: \$\{\{ github\.token \}\}\s+run: node scripts\/prepare-release-branch\.js/);
  assert.match(script,/method:body===undefined\?'GET':'POST'/);
  assert.doesNotMatch(script,/method:.*(?:PATCH|PUT)|force:true|git','push/);
  assert.match(script,/Same-source completed main CI required/);

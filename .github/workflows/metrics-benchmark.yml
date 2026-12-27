@@ -31,25 +31,29 @@ concurrency:
 
 jobs:
   benchmark:
+    if: github.event_name != 'pull_request' || github.event.pull_request.head.repo.full_name == github.repository
     runs-on: ubuntu-24.04
     timeout-minutes: 10
     steps:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: recursive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.19.0'
+      - name: Check out the admitted Core release
+        uses: ./.github/actions/checkout-core
+        with:
+          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - name: Run offline synthetic paired query measurements
         run: node scripts/benchmark-repository-metrics.js --output METRICS_BENCHMARK.json
-      - name: Preserve exact source inputs for independent reproduction
+      - name: Preserve consumer source and the exact Core identity
         shell: bash
         run: |
           set -euo pipefail
           git archive --format=tar HEAD | gzip -n > METRICS_SOURCE.tar.gz
-          git -C src/codex-safe-core archive --format=tar HEAD | gzip -n > METRICS_CORE_SOURCE.tar.gz
-          sha256sum METRICS_BENCHMARK.json METRICS_SOURCE.tar.gz METRICS_CORE_SOURCE.tar.gz > METRICS_SHA256SUMS.txt
+          git -C src/codex-safe-core rev-parse HEAD > METRICS_CORE_COMMIT.txt
+          sha256sum METRICS_BENCHMARK.json METRICS_SOURCE.tar.gz METRICS_CORE_COMMIT.txt > METRICS_SHA256SUMS.txt
       - name: Preserve raw measurements and immutable source inputs
         uses: actions/upload-artifact@cf430e030ddbb5b0abf93d22962f4752f3646cd9 # v7.0.2
         with:
@@ -57,7 +61,7 @@ jobs:
           path: |
             METRICS_BENCHMARK.json
             METRICS_SOURCE.tar.gz
-            METRICS_CORE_SOURCE.tar.gz
+            METRICS_CORE_COMMIT.txt
             METRICS_SHA256SUMS.txt
           if-no-files-found: error
           retention-days: 14

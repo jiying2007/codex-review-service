@@ -23,7 +23,6 @@ jobs:
       - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
         with:
           persist-credentials: false
-          submodules: recursive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with:
           node-version: '24.19.0'
@@ -40,10 +39,49 @@ jobs:
   integrity:
     needs: admission
     if: ${{ needs.admission.result == 'success' && needs.admission.outputs.published == 'true' }}
-    uses: jiying2007/codex-safe-core/.github/workflows/consumer-release-integrity.yml@1f7b476e3157569ebb61871ae20da4dc7a7d6e00
-    with:
-      expected_sha: ${{ needs.admission.outputs.release_sha }}
-      product: codex-review-service
+    runs-on: ubuntu-24.04
+    timeout-minutes: 12
+    steps:
+      - uses: actions/checkout@3d3c42e5aac5ba805825da76410c181273ba90b1 # v7.0.1
+        with:
+          ref: ${{ needs.admission.outputs.release_sha }}
+          persist-credentials: false
+      - name: Verify the exact immutable release and all published assets
+        shell: bash
+        env:
+          GH_TOKEN: ${{ github.token }}
+          EXPECTED_SHA: ${{ needs.admission.outputs.release_sha }}
+        run: |
+          set -euo pipefail
+          [[ "$EXPECTED_SHA" =~ ^[0-9a-f]{40}$ ]]
+          test "$(git rev-parse HEAD)" = "$EXPECTED_SHA"
+          version=$(node -p "require('./package.json').version")
+          [[ "$version" =~ ^[0-9]+\.[0-9]+\.[0-9]+$ ]]
+          test "$version" = "$(node -p "require('./product-contract.json').serviceVersion")"
+          tag="v$version"
+          refs="repos/$GITHUB_REPOSITORY/git"
+          ref=$(gh api "$refs/ref/tags/$tag" --jq '.object | [.type,.sha] | @tsv')
+          read -r kind sha <<< "$ref"
+          for depth in 1 2 3 4; do
+            [[ "$kind" == tag ]] || break
+            [[ "$sha" =~ ^[0-9a-f]{40}$ ]]
+            ref=$(gh api "$refs/tags/$sha" --jq '.object | [.type,.sha] | @tsv')
+            read -r kind sha <<< "$ref"
+          done
+          [[ "$kind" == commit && "$sha" == "$EXPECTED_SHA" ]]
+          state=$(gh api "repos/$GITHUB_REPOSITORY/releases/tags/$tag" --jq 'select(.immutable == true and .draft == false and .prerelease == false) | .tag_name')
+          test "$state" = "$tag"
+          gh release verify "$tag"
+          assets="$RUNNER_TEMP/verified-release-assets"
+          mkdir "$assets"
+          gh release download "$tag" --dir "$assets"
+          shopt -s nullglob
+          files=("$assets"/*)
+          ((${#files[@]} > 0))
+          for file in "${files[@]}"; do
+            [[ -f "$file" && ! -L "$file" ]]
+            gh release verify-asset "$tag" "$file"
+          done
 
   gate:
     name: Release Integrity Gate

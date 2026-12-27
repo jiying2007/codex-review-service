@@ -146,7 +146,12 @@ jobs:
           ref: ${{ steps.version.outputs.release_sha }}
           persist-credentials: false
           fetch-depth: 0
-          submodules: recursive
+      # The action's own source stays available when retrying an older source SHA.
+      - name: Check out the admitted Core release
+        if: steps.version.outputs.publish == 'true'
+        uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
+        with:
+          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - if: steps.version.outputs.publish == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - if: steps.version.outputs.publish == 'true'
@@ -167,9 +172,12 @@ jobs:
           ref: ${{ needs.prepare.outputs.release_sha }}
           persist-credentials: false
           fetch-depth: 2
-          submodules: recursive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: '${{ matrix.node }}', cache: npm }
+      - name: Check out the admitted Core release
+        uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
+        with:
+          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run ci
       - run: npm pack --dry-run --ignore-scripts
@@ -192,9 +200,12 @@ jobs:
           ref: ${{ needs.prepare.outputs.release_sha }}
           persist-credentials: false
           fetch-depth: 0
-          submodules: recursive
       - uses: actions/setup-node@949feb2413d6458794dcd2491c4babbbce0c15c1 # v7.1.0
         with: { node-version: '24.19.0', cache: npm }
+      - name: Check out the admitted Core release
+        uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
+        with:
+          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Require genuine same-SHA main CI Gate before immutable publication
         env:

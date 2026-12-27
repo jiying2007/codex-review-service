@@ -53,21 +53,34 @@ test('explicit release retry may recover a cancelled pre-tag publication without
 });
 
 
-test('local CI admits the exact immutable Product Contract Core and Release Integrity retains its exact pin',()=>{
+test('CI and release jobs use the exact immutable Product Contract Core checkout',()=>{
  const contract=require('../product-contract.json');
  const ci=fs.readFileSync('.github/workflows/ci.yml','utf8');
- const integrity=fs.readFileSync('.github/workflows/release-integrity.yml','utf8');
+ const prepare=fs.readFileSync('.github/workflows/release-prepare.yml','utf8');
  const sha=contract.safeCoreCommit;
  assert.match(sha,/^[0-9a-f]{40}$/);
  const coreCheckout=fs.readFileSync('.github/actions/checkout-core/action.yml','utf8');
- const releaseCore=integrity.match(/uses: jiying2007\/codex-safe-core\/\.github\/workflows\/consumer-release-integrity\.yml@([0-9a-f]{40})/);
+ const releaseCore=[...release.matchAll(/uses: jiying2007\/codex-review-service\/\.github\/actions\/checkout-core@([0-9a-f]{40})/g)];
  assert.match(ci,/uses: \.\/\.github\/actions\/checkout-core/);
  assert.doesNotMatch(ci,/uses: jiying2007\/codex-safe-core\//);
  assert.match(coreCheckout,/safeCoreCommit/);
  assert.match(coreCheckout,/\.immutable == true/);
  assert.match(coreCheckout,/persist-credentials: false/);
- assert.ok(releaseCore,'Release Integrity must use an explicit immutable SHA');
- assert.equal(releaseCore[1],sha);
+ assert.equal(releaseCore.length,3);
+ assert.equal(new Set(releaseCore.map(match=>match[1])).size,1);
+ assert.match(prepare,/uses: \.\/\.github\/actions\/checkout-core/);
+ for(const workflow of [prepare,release]){
+   assert.match(workflow,/read-token: .*secrets\.CODEX_SAFE_FAMILY_READ_TOKEN/);
+   assert.doesNotMatch(workflow,/submodules: recursive/);
+ }
+});
+
+test('public benchmark keeps the Core fingerprint and confines private checkout to trusted runs',()=>{
+ const workflow=fs.readFileSync('.github/workflows/metrics-benchmark.yml','utf8');
+ assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
+ assert.match(workflow,/uses: \.\/\.github\/actions\/checkout-core/);
+ assert.match(workflow,/git -C src\/codex-safe-core rev-parse HEAD > METRICS_CORE_COMMIT\.txt/);
+ assert.doesNotMatch(workflow,/submodules: recursive|git -C src\/codex-safe-core archive|METRICS_CORE_SOURCE/);
 });
 
 
