@@ -114,7 +114,7 @@ test('discussion resolution rechecks MR after fetching the discussion and reject
   setDiscussionResolved:async()=>{writes++;}
  };
  const publisher=new Publisher({config:{reviewDraftMergeRequests:false,botUsername:'bot'},store:{},gitlab:client,logger:{}});
- const result=await publisher.resolveDiscussion({project_id:7,mr_iid:9,payload:{...frozen,discussionId:'discussion',finding}});
+ const result=await publisher.resolveDiscussion({project_id:7,mr_iid:9,payload:{...frozen,discussionId:'discussion',resolveEvidenceVersion:1,finding}});
  assert.equal(result.cancelled,true);
  assert.equal(result.reason,'stale_snapshot');
  assert.equal(reads,2);

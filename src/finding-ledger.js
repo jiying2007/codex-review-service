@@ -4,7 +4,7 @@ function normalizeFingerprint(value) { return String(value?.fingerprint || value
 function claimState(value) { return String(value?.claimState || value?.claim_state || 'legacy'); }
 function knownClaim(value) { return claimState(value) === 'known' && Boolean(String(value?.claimFingerprint || value?.claim_fingerprint || '').trim()); }
 
-function classifyFindingLifecycle(currentFindings, historicalFindings) {
+function classifyFindingLifecycle(currentFindings, historicalFindings, { complete = true } = {}) {
   const current = new Map((currentFindings || []).map(item => [normalizeFingerprint(item), item]).filter(([fingerprint]) => fingerprint));
   const historyByRun = new Map();
   for (const item of historicalFindings || []) {
@@ -26,7 +26,9 @@ function classifyFindingLifecycle(currentFindings, historicalFindings) {
     entries.push(Object.freeze({ fingerprint, state, finding }));
   }
   for (const [fingerprint, historicalFinding] of immediate) {
-    if (knownClaim(historicalFinding) && !current.has(fingerprint)) entries.push(Object.freeze({ fingerprint, state: 'resolved', finding: null, historicalFinding }));
+    if (knownClaim(historicalFinding) && !current.has(fingerprint)) {
+      entries.push(Object.freeze({ fingerprint, state: complete ? 'resolved' : 'unclassified', finding: null, historicalFinding }));
+    }
   }
 
   const counts = Object.freeze(entries.reduce((acc, item) => {

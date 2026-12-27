@@ -13,8 +13,8 @@ test('multi admin selects one SQLite/config identity and never passes a secret i
     const defs=['legacy','sensor'].map((id,index)=>{
       const configFile=path.join(dir,id+'.json'),api=path.join(dir,id+'.api'),
         hook=path.join(dir,id+'.hook');
-      fs.writeFileSync(api,'api-'+id);
-      fs.writeFileSync(hook,'whsec_'+Buffer.alloc(32,index+20).toString('base64'));
+      fs.writeFileSync(api,'api-'+id,{mode:0o600});
+      fs.writeFileSync(hook,'whsec_'+Buffer.alloc(32,index+20).toString('base64'),{mode:0o600});
       const origin=index?'http://192.168.2.50':'http://192.168.1.4';
       const cfg=JSON.parse(fs.readFileSync(
         path.join(__dirname,'../deploy/docker/config.example.json'),'utf8'));
@@ -24,14 +24,14 @@ test('multi admin selects one SQLite/config identity and never passes a secret i
       cfg.gitlab.groups=[];
       cfg.webhook.expectedInstance=origin;
       cfg.codex.home=path.join(dir,id+'-home');
-      fs.writeFileSync(configFile,JSON.stringify(cfg));
+      fs.writeFileSync(configFile,JSON.stringify(cfg),{mode:0o600});
       return{id,configFile,homeDir:path.join(dir,id+'-home'),
         secretFiles:{GITLAB_API_TOKEN_FILE:api,GITLAB_WEBHOOK_SIGNING_TOKEN_FILE:hook}};
     });
     const manifest=path.join(dir,'multi.json');
     fs.writeFileSync(manifest,JSON.stringify({schemaVersion:2,
       server:{host:'127.0.0.1',port:8787,
-        sharedProcessTrustAcknowledged:true},instances:defs}));
+        sharedProcessTrustAcknowledged:true},instances:defs}),{mode:0o600});
     const seen=[];
     const fake=(program,args,options)=>{seen.push({program,args,options});return{status:0};};
     const inspect=()=>({schemaVersion:contract.databaseSchemaVersion,integrity:true,drained:false});

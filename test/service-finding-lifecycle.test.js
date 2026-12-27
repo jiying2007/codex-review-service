@@ -61,6 +61,17 @@ test('ReviewService derives and persists finding lifecycle before publication pl
   assert.match(summary.payload.body, /persistent 1/);
   assert.match(summary.payload.body, /resolved 1/);
   assert.match(summary.payload.body, /regressed 1/);
+  const hidden = { ...review, findings: [finding('new')], allFindings: [finding('new'), finding('persist')] };
+  service.config.autoResolveObsolete = true;
+  const hiddenActions = service.planPublication(job, snapshot, hidden, policy);
+  assert.equal(hidden.findingLifecycle.counts.persistent, 1);
+  assert.deepEqual(hiddenActions.filter(action => action.type === 'resolve').map(action => action.payload.discussionId), ['d2']);
+  for (const gap of [{truncatedFindingCount:1}, {saturatedChunks:[{chunkIndex:0}]}, {coverageComplete:false}]) {
+    const incomplete = { ...hidden, ...gap };
+    assert.ok(!service.planPublication(job, snapshot, incomplete, policy).some(action => action.type === 'resolve'));
+    assert.equal(incomplete.findingLifecycle.counts.resolved, 0);
+    assert.equal(incomplete.findingLifecycle.counts.unclassified, 1);
+  }
 });
 
-test('publication planning resolves only known claims after a complete review',()=>{const known={fingerprint:'known',claim_state:'known',claim_fingerprint:'known',discussion_id:'d1',run_id:5},legacy={fingerprint:'legacy',claim_state:'legacy',claim_fingerprint:'',discussion_id:'d2',run_id:5},store={priorFindings:()=>[known,legacy]},service=new ReviewService({config:{autoResolveObsolete:true},store,gitlab:{},logger:{}}),snapshot={headSha:'a'.repeat(40),startSha:'b'.repeat(40),sourceBranch:'feature',coverageGaps:[],advisories:[],files:[],diffRefs:{}},review={verdict:'pass',summary:'ok',findings:[],coverageComplete:true},policy={language:'en',maxPublishedFindings:10,source:'x',fingerprint:'f'.repeat(64)},job={id:1,project_id:7,mr_iid:9,status_project_id:7};const complete=service.planPublication(job,snapshot,review,policy).filter(action=>action.type==='resolve');assert.equal(complete.length,1);assert.equal(complete[0].payload.discussionId,'d1');assert.equal(complete[0].payload.finding.claimState,'known');const incomplete=service.planPublication(job,snapshot,{...review,coverageComplete:false,verdict:'incomplete'},policy).filter(action=>action.type==='resolve');assert.equal(incomplete.length,0);});
+test('publication planning resolves only known claims after a complete review',()=>{const known={fingerprint:'known',claim_state:'known',claim_fingerprint:'known',discussion_id:'d1',run_id:5},legacy={fingerprint:'legacy',claim_state:'legacy',claim_fingerprint:'',discussion_id:'d2',run_id:5},store={priorFindings:()=>[known,legacy]},service=new ReviewService({config:{autoResolveObsolete:true},store,gitlab:{},logger:{}}),snapshot={headSha:'a'.repeat(40),startSha:'b'.repeat(40),sourceBranch:'feature',coverageGaps:[],advisories:[],files:[],diffRefs:{}},review={verdict:'pass',summary:'ok',findings:[],allFindings:[],coverageComplete:true},policy={language:'en',maxPublishedFindings:10,source:'x',fingerprint:'f'.repeat(64)},job={id:1,project_id:7,mr_iid:9,status_project_id:7};const complete=service.planPublication(job,snapshot,review,policy).filter(action=>action.type==='resolve');assert.equal(complete.length,1);assert.equal(complete[0].payload.discussionId,'d1');assert.equal(complete[0].payload.finding.claimState,'known');const incomplete=service.planPublication(job,snapshot,{...review,coverageComplete:false,verdict:'incomplete'},policy).filter(action=>action.type==='resolve');assert.equal(incomplete.length,0);});

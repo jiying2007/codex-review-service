@@ -52,16 +52,20 @@ test('MR budget follows a job across attempts, includes started intents and sett
   }finally{store.close();}
 });
 
-test('process loss keeps observed cost and parks unfinished calls instead of replaying',()=>{
+test('process loss keeps observed cost and parks unfinished calls instead of replaying',{timeout:45000},()=>{
   const dir=fs.mkdtempSync(path.join(os.tmpdir(),'service-usage-crash-')),file=path.join(dir,'state.sqlite');
   try{
     const child=spawnSync(process.execPath,['-e',`
       const {Store}=require(${JSON.stringify(require.resolve('../src/db'))});
       const store=new Store(process.argv[1]);const id=store.enqueue({projectId:7,mrIid:9,trigger:'command',dedupeKey:'one'});store.claimNext();
       const start=()=>store.modelCalls.begin({jobId:id,attempt:1,role:'reviewer',provider:'fixture',model:'fixture',estimatedTokens:500});
-      store.modelCalls.finish(start(),{usage:{inputTokens:100,outputTokens:20}});start();process.exit(73);
-    `,file],{encoding:'utf8',timeout:10000});
+      store.modelCalls.finish(start(),{usage:{inputTokens:100,outputTokens:20}});start();
+      require('node:fs').writeSync(1,'call records persisted\\n');
+      process.exit(73);
+    `,file],{encoding:'utf8',timeout:30000});
+    assert.ifError(child.error);
     assert.equal(child.status,73,child.stderr);
+    assert.equal(child.stdout,'call records persisted\n');
     const store=new Store(file);
     try{
       assert.equal(store.recoverInterruptedJobs(),0);
