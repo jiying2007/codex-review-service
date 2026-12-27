@@ -175,11 +175,11 @@ function projectNameForMr(mr) { return technicalText(mr?.references?.full||mr?.p
 function coverageGapDetails(snapshot) { return Object.freeze((snapshot?.files||[]).filter(file=>file.coverageState==='coverage_gap').map(file=>Object.freeze({path:technicalText(file.path||'<unknown>',220),reasonCode:String(file.skippedReason||'unknown'),reason:technicalText(file.skippedReason||'unknown',80),recoveryStatus:technicalText(file.raw_diff_fallback?.status||'',80),tooLarge:file.too_large===true,collapsed:file.collapsed===true,diffAvailable:typeof file.diff==='string'&&file.diff.length>0}))); }
 function eventForReview({ job, mr, snapshot, review, durationMs, topFindings = 3, occurredAt }) {
   const type = review.verdict === 'block' || review.verdict === 'incomplete' ? 'review.blocked' : 'review.completed',authorUser=notificationUser(mr?.author),reviewerUsers=notificationUsers(mr?.reviewers),assigneeUsers=notificationUsers(mr?.assignees),projectName=projectNameForMr(mr);
-  return Object.freeze({ type, occurredAt: canonicalUtc(occurredAt), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: technicalText(mr?.title || snapshot?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers: Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: technicalText(snapshot?.sourceBranch || job.source_branch || '', 200), targetBranch: technicalText(snapshot?.targetBranch || mr?.target_branch || '', 200), headSha: cardText(snapshot?.headSha || job.head_sha || '', 64), verdict: cardText(review.verdict || '', 40), coverageComplete: review.coverageComplete !== false, reviewedFileCount:(snapshot?.files||[]).filter(file=>!file.skipped).length, coverageGaps:coverageGapDetails(snapshot), rejectedFindingCount:Math.max(0,Number(review.rejectedFindingCount||0)), findingCounts: counts(review.findings), findingCount: Number(review.findings?.length || 0), topFindings: (review.findings || []).slice(0, topFindings).map(finding => ({ severity: cardText(finding.severity, 20), title: technicalText(finding.title, 180), file: technicalText(finding.file, 300), line: Number(finding.line || 0), impact: technicalText(finding.description || '', 600), url: cardUrl(finding.url || '') })), durationMs: Number(durationMs || 0) });
+  return Object.freeze({ type, occurredAt: canonicalUtc(occurredAt), projectId: Number(job.project_id), projectName, mrIid: Number(job.mr_iid), title: technicalText(mr?.title || snapshot?.title || '', 300), url: cardUrl(mr?.web_url || ''), author: authorUser.name, authorUser, reviewers: Object.freeze(reviewerUsers.map(item=>item.username||item.name)), reviewerUsers, assigneeUsers, sourceBranch: technicalText(snapshot?.sourceBranch || job.source_branch || '', 200), targetBranch: technicalText(snapshot?.targetBranch || mr?.target_branch || '', 200), headSha: cardText(snapshot?.headSha || job.head_sha || '', 64), verdict: cardText(review.verdict || '', 40), coverageComplete: review.coverageComplete !== false, reviewedFileCount:(snapshot?.files||[]).filter(file=>!file.skipped).length, coverageGaps:coverageGapDetails(snapshot), rejectedFindingCount:Math.max(0,Number(review.rejectedFindingCount||0)), modelInferenceCount: Number.isInteger(review.modelInferenceCount)?review.modelInferenceCount:null, coverageGapCount: snapshot?.coverageGaps?.length??null, advisoryCount: snapshot?.advisories?.length??null, rejectedFindingReasons: review.rejectedReasons||null, findingCounts: counts(review.findings), findingCount: Number(review.findings?.length || 0), topFindings: (review.findings || []).slice(0, topFindings).map(finding => ({ severity: cardText(finding.severity, 20), title: technicalText(finding.title, 180), file: technicalText(finding.file, 300), line: Number(finding.line || 0), impact: technicalText(finding.description || '', 600), url: cardUrl(finding.url || '') })), durationMs: Number(durationMs || 0) });
 }
 
-function eventForFailure(job, code) {
-  return Object.freeze({ type: 'review.failed', occurredAt: canonicalUtc(), projectId: Number(job.project_id), mrIid: Number(job.mr_iid), title: '', url: '', author: '', sourceBranch: technicalText(job.source_branch || '', 200), targetBranch: '', headSha: cardText(job.head_sha || '', 64), verdict: 'failed', coverageComplete: false, findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0, errorCode: cardText(code || 'EUNKNOWN', 80) });
+function eventForFailure(job, code, modelFailure = null) {
+return Object.freeze({ type: 'review.failed', occurredAt: canonicalUtc(), projectId: Number(job.project_id), mrIid: Number(job.mr_iid), title: '', url: '', author: '', sourceBranch: technicalText(job.source_branch || '', 200), targetBranch: technicalText(job.target_branch || '', 200), headSha: cardText(job.head_sha || '', 64), verdict: 'failed', coverageComplete: false, findingCounts: counts([]), findingCount: 0, topFindings: [], durationMs: 0, errorCode: cardText(code || 'EUNKNOWN', 80), modelFailure, jobId: Number(job.id)||null, traceId: /^[0-9a-f]{32}$/i.test(job.trace_id||'')?job.trace_id:'' });
 }
 
 function eventForReviewStarted(job, mr) {
@@ -246,6 +246,8 @@ function verdictLabel(event) {
   if (event.type === 'service.degraded' || verdict === 'degraded') return en?'Degraded':'服务降级';
   if (event.type === 'service.recovered' || verdict === 'recovered') return en?'Recovered':'服务已恢复';
   if (verdict === 'pass') return en?'Pass':'通过';
+  if (verdict === 'needs_attention'&&event.findingCount===0&&event.advisoryCount>0)return en?'Evidence advisories':'质量证据需关注';
+  if (verdict === 'needs_attention')return en?'Needs attention':'需关注';
   return cardText(event.status || event.verdict || '已完成', 40) || '已完成';
 }
 
@@ -253,7 +255,32 @@ function recoveryStatusLabel(status,en){
  const labels=en?{missing:'source unavailable',read_failed:'source read failed',not_text:'not text',source_too_large:'source size limit',generation_failed:'diff reconstruction limit',diff_too_large:'diff size limit',no_hunks:'no verifiable change',recovery_file_limit:'recovery file limit'}:{missing:'源文件不可用',read_failed:'源文件读取失败',not_text:'非文本文件',source_too_large:'源文件超限',generation_failed:'diff 重建超限',diff_too_large:'diff 大小超限',no_hunks:'未能验证变更',recovery_file_limit:'恢复文件数超限'};
  return labels[status]||technicalText(status,60);
 }
-function coverageLabel(event) { const en=event._language==='en',reviewed=Number(event.reviewedFileCount||0),gaps=event.coverageGaps||[];if(event.coverageComplete!==false)return en?`Complete${reviewed?` · ${reviewed} text files`:''}`:`完整${reviewed?` · ${reviewed} 个文本文件`:''}`;const first=gaps[0],reason=(first?.reasonCode==='unavailable_unknown'?(en?'GitLab did not provide a reviewable diff':'GitLab 未返回可审核 diff'):first?.reason||'')+(first?.recoveryStatus?(en?' · Recovery: ':' · 恢复结果：')+recoveryStatusLabel(first.recoveryStatus,en):'');if(first)return `${en?'Incomplete':'不完整'} · ${gaps.length} ${en?'gap':'个缺口'} · ${first.path}${reason?`: ${reason}`:''}`.slice(0,220);if(Number(event.rejectedFindingCount||0)>0)return en?'Incomplete · a model finding could not be mapped exactly to a changed line':'不完整 · 模型 finding 无法精确映射到变更行';return en?'Incomplete · review evidence is insufficient':'不完整 · 审查证据不足'; }
+function coverageLabel(event) {
+  const en=event._language==='en',reviewed=Number(event.reviewedFileCount||0),gaps=event.coverageGaps||[];
+  if(event.type==='review.failed')return event.modelFailure?(en?'Model call failed':'模型调用失败'):(en?'Review execution failed':'审查执行失败');
+  if(event.coverageComplete!==false)return en?`Complete${reviewed?` · ${reviewed} text files`:''}`:`完整${reviewed?` · ${reviewed} 个文本文件`:''}`;
+  const parts=[en?'Incomplete':'不完整'],gapCount=event.coverageGapCount??gaps.length;
+  if(event.modelInferenceCount===0)parts.push(en?'model did not run':'模型未执行');
+  if(gapCount)parts.push(en?`${gapCount} gaps`:`${gapCount} 个缺口`);
+  const rejected=Number(event.rejectedFindingCount||0),reasons=event.rejectedFindingReasons;
+  const unmapped=reasons?['path','line','line_not_changed','end_line_not_changed'].reduce((sum,key)=>sum+Number(reasons[key]||0),0):rejected;
+  if(unmapped)parts.push(en?`${unmapped} model findings could not be mapped to changed lines`:`${unmapped} 条模型问题无法精确映射到变更行`);
+  if(rejected>unmapped)parts.push(en?`${rejected-unmapped} other findings failed validation`:`${rejected-unmapped} 条模型问题未通过校验`);
+  const first=gaps[0];
+  if(first){
+    const reason=first.reasonCode==='unavailable_unknown'?(en?'GitLab did not provide a reviewable diff':'GitLab 未返回可审核 diff'):first.reason;
+    parts.push([first.path,reason,first.recoveryStatus?recoveryStatusLabel(first.recoveryStatus,en):''].filter(Boolean).join(' · '));
+  }
+  if(parts.length===1)parts.push(en?'review evidence is insufficient':'审查证据不足');
+  return parts.join(' · ').slice(0,220);
+}
+
+function failureLabel(event,en) {
+  const details=event.modelFailure;
+  if(!details)return event.errorCode||'';
+  const use=details.usageKnown?(en?'usage known':'用量已确认'):(en?'usage unknown':'用量未确认');
+  return [details.code,details.exitCode===null?'':(en?`exit ${details.exitCode}`:`退出码 ${details.exitCode}`),use,event.errorCode].filter((value,index,all)=>value&&all.indexOf(value)===index).join(' · ');
+}
 
 function displayTime(value) { return value ? formatDisplayTime(value) : ''; }
 function publicationLabel(event){const state=String(event._publicationState||'');if(!state||state==='published')return'';const en=event._language==='en',summary=event._publicationSummary||{},counts=['published','failed','cancelled','pending'].some(key=>Number(summary[key]||0))?(en?` (published ${Number(summary.published||0)}, failed ${Number(summary.failed||0)}, cancelled ${Number(summary.cancelled||0)}, pending ${Number(summary.pending||0)})`:`（成功 ${Number(summary.published||0)} · 失败 ${Number(summary.failed||0)} · 取消 ${Number(summary.cancelled||0)} · 等待 ${Number(summary.pending||0)}）`):'';if(state==='uncertain')return(en?'GitLab status write outcome remains uncertain':'GitLab 状态写入结果仍未确定')+counts;if(state==='timeout')return(en?'GitLab publication is still pending':'GitLab 发布仍在等待')+counts;if(state==='failed')return(en?'Some GitLab findings failed to publish':'部分 GitLab 问题发布失败')+counts;return(en?'Some GitLab findings were not published':'部分 GitLab 问题未发布')+counts;}
@@ -288,7 +315,8 @@ function feishuFields(event) {
   if (event.headSha) fields.push({ is_short: true, text: { tag: 'lark_md', content: `**${en?'Version':'版本'}**\n${cardText(event.headSha, 12)}` } });
   if (event.sourceBranch || event.targetBranch) fields.push({ is_short: false, text: { tag: 'plain_text', content: `${en?'Branch':'分支'}\n${technicalText(event.sourceBranch || '-', 100)} → ${technicalText(event.targetBranch || '-', 100)}` } });
   if (event.projectId) fields.push({ is_short: false, text: { tag: 'plain_text', content: `${en?'Coverage':'覆盖'}\n${coverageLabel(event)}` } });
-  if (event.projectId) fields.push({ is_short: false, text: { tag: 'lark_md', content: `**${en?'Findings':'问题'}**\nCritical ${Number(findingCounts.critical || 0)} · High ${Number(findingCounts.high || 0)} · Medium ${Number(findingCounts.medium || 0)} · Low ${Number(findingCounts.low || 0)}` } });
+  if (event.projectId&&event.type!=='review.failed') fields.push({ is_short: false, text: { tag: 'lark_md', content: `**${en?'Findings':'问题'}**\nCritical ${Number(findingCounts.critical || 0)} · High ${Number(findingCounts.high || 0)} · Medium ${Number(findingCounts.medium || 0)} · Low ${Number(findingCounts.low || 0)}` } });
+  if (event.advisoryCount>0) fields.push(field(en?'Evidence advisories':'质量提示',String(event.advisoryCount)));
   return fields;
 }
 
@@ -342,7 +370,9 @@ function feishuPayload(event, signature = null) {
   const meta = [];
   if (event.occurredAt) meta.push(`${en?'Time':'时间'}：${cardText(displayTime(event.occurredAt), 40)}`);
   if (event.durationMs) meta.push(`${en?'Duration':'耗时'}：${(Number(event.durationMs) / 1000).toFixed(1)}s`);
-  if (event.errorCode) meta.push(`${en?'Error':'错误'}：${cardText(event.errorCode, 80)}`);
+  if (event.errorCode) meta.push(`${en?'Error':'错误'}：${cardText(failureLabel(event,en), 150)}`);
+  if (event.jobId) meta.push(`${en?'Job':'任务'} #${event.jobId}`);
+  if (event.traceId) meta.push(`Trace: ${event.traceId}`);
   const publication=publicationLabel(event);if(publication)meta.push(`${en?'Publication':'发布'}：${publication}`);
   if (!fields.length) meta.push(...summaryLines(event));
   if (meta.length) elements.push({ tag: 'note', elements: [{ tag: 'plain_text', content: meta.join(' · ') }] });
@@ -374,12 +404,13 @@ function wecomPayload(event) {
       { keyname: 'MR', value: event.projectId ? `!${Number(event.mrIid) || '-'}` : '-' },
       { keyname: en?'Verdict':'结论', value: cardText(verdictLabel(event), 26) },
       { keyname: en?'Coverage':'覆盖', value: coverageLabel(event).slice(0,56) },
-      { keyname: en?'Findings':'问题', value: `C${Number(findingCounts.critical || 0)} H${Number(findingCounts.high || 0)} M${Number(findingCounts.medium || 0)} L${Number(findingCounts.low || 0)}` },
+      event.type==='review.failed'?{keyname:en?'Error':'错误',value:cardText(failureLabel(event,en),80)}:{ keyname: en?'Findings':'问题', value: `C${Number(findingCounts.critical || 0)} H${Number(findingCounts.high || 0)} M${Number(findingCounts.medium || 0)} L${Number(findingCounts.low || 0)}` },
       { keyname: en?'Duration':'耗时', value: event.durationMs ? `${(Number(event.durationMs) / 1000).toFixed(1)}s` : '-' }
     ];
   const publication=publicationLabel(event);if(publication)horizontal_content_list.push({keyname:en?'Publication':'发布',value:cardText(publication,56)});
   const subject=event.projectName?`${technicalText(event.projectName,80)} · ${technicalText(event.title||event.sourceBranch||'',80)}`:technicalText(event.title||event.sourceBranch||'',30);const card = { card_type: 'text_notice', source: { desc: 'Codex Review' }, main_title: { title: cardText(titleFor(event), 26), desc: technicalText(subject, 112) }, horizontal_content_list, card_action: { type: 1, url: event.url || 'https://work.weixin.qq.com/' } };
-  const activity=visibleActivity(event);if(activity.length)card.sub_title_text=technicalText(activity.slice(-4).map(item=>activityLabel(item,en)).join(' · '),112);
+  const activity=visibleActivity(event);if(event.type==='review.failed'&&(event.jobId||event.traceId))card.sub_title_text=[event.jobId?`${en?'Job':'任务'} #${event.jobId}`:'',event.traceId?`Trace: ${event.traceId}`:''].filter(Boolean).join(' · ');
+  else if(activity.length)card.sub_title_text=technicalText(activity.slice(-4).map(item=>activityLabel(item,en)).join(' · '),112);
   else if (event.commits?.length) card.sub_title_text = cardText(event.commits.slice(0,3).map((commit, index) => `${index + 1}. ${cardText(commit.shortSha || commit.sha, 12)}${commit.message ? ` ${cardText(commit.message, 80)}` : ''}`).concat(Number(event.commitCount||0)>3 ? [`+${Number(event.commitCount)-3} more`] : []).join(' · '), 112);
   else if (event.jobs?.length) card.sub_title_text = cardText(event.jobs.map((job, index) => `${index + 1}. ${job.stage || '-'}/${job.name}: ${job.failureReason || job.status}`).join(' · '), 112);
   else if (event.topFindings?.length) card.sub_title_text = technicalText(event.topFindings.map((finding, index) => `${index + 1}. [${finding.severity}] ${finding.title} ${finding.file}:${finding.line}`).join(' · '), 112);

@@ -22,6 +22,12 @@
 4. Context coverage：统计精确 SOURCE_HEAD / TARGET_BASE 的源码窗口请求、完成与遗漏；文件数、字节数、网络或缺文件都要说明原因。
 5. Semantic / analyzer evidence：每个 Chunk 获取相关的 Profile、依赖影响、CI Analyzer 与 Test Impact 推荐。测试推荐不意味着已执行；模型完整推理也不意味着 100% 缺陷召回。
 
+## 大 MR 覆盖验收
+
+- 使用原任务的 Base/Start/Head 和目标策略读取快照。Classic 多个文件的 Diff 缺失时先尝试 `access_raw_diffs`，Modern 大批缺失时优先读取匹配的固定版本。合并时核对文件清单和新建、删除、重命名标记，保留已收到的可审文本。
+- 剩余空 Diff 继续按精确提交读取有界原始文件。验收分别记录批量恢复、源文件超限、读取失败、未验证变更和恢复数量上限。无法验证的文本继续阻断覆盖。
+- 模型输入提供有上限的文件、侧别及连续变更行范围。报告展示拒绝计数和原因。只有模型实际返回结构化结果后，才计入已审核行数。
+
 ## 本次实现
 
 - src/review.js 按每个 Chunk 的真实 Diff 计算合法 Finding old/new 行号，拒绝引用不在本块中的变更行。

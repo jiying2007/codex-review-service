@@ -8,6 +8,14 @@
 - deploy/docker/compose.sharded.yaml：只提供 profile cutover-edge 的无凭据统一入口，不包含任何 Review Worker、Secret 或 SQLite。要求在宿主机的 127.0.0.1 绑定，再由可信 HTTPS 代理对外仅开放指定 Webhook。
 - Docker 以 RELEASE-PUBLISHED OCI digest 精确固定镜像；GitHub 主线成功但没有 Release Integrity 不足以放行生产。
 
+## 模型鉴权与观察
+
+每个执行实例可使用本实例持久化 Codex Home 中的 CLI 登录态，或挂载运维批准的 API Key 文件。采用官方 OpenAI API Key 时，将文件作为本实例的 Compose secret 挂载，并设置 `OPENAI_API_KEY_FILE=/run/secrets/openai_api_key`。兼容 Provider 使用其独立配置和 `CODEX_PROVIDER_API_KEY_FILE`。Edge 不挂载这些凭据。
+
+在目标容器的实际运行账号下检查 `codex login status`，再运行一次 Doctor 的结构化模型探测。登录状态只表明本地存在登录态。探测成功才证明当前账号、出口和模型可以完成请求。实例轮换凭据前，保留可回滚的已验证配置和原有数据卷。
+
+`/health/ready` 表示本地可以持久接收 Webhook。独立的模型依赖状态来自最近的 Reviewer 调用账本，包含过去一小时的尝试、失败和鉴权失败次数，以及连续失败次数和最近成功时间。尚无调用证据时显示 `unknown`。Prometheus 通过 Edge 按实例汇总，Grafana 中没有最近调用的失败率留空。
+
 ## 显式 Catalog Schema 2 和目标映射
 
 ~~~bash

@@ -12,6 +12,9 @@ const ALLOWED_METRICS=new Set([
  'queue_depth','oldest_queue_age_seconds','input_tokens_total',
  'cached_input_tokens_total','output_tokens_total','model_usage_unknown_calls',
  'model_usage_unknown_estimated_tokens','status_uncertain_targets',
+ 'model_reviewer_attempts_one_hour','model_reviewer_failures_one_hour',
+ 'model_reviewer_auth_failures_one_hour','model_reviewer_consecutive_failures',
+ 'model_reviewer_last_success_timestamp_seconds',
  'status_unknown_writes','repository_metrics_complete',
  'retained_input_tokens','retained_cached_input_tokens',
  'retained_output_tokens','retained_reasoning_output_tokens'
