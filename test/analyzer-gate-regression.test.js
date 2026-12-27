@@ -21,7 +21,17 @@ test('current critical analyzer blocks a clean model and records blocked receipt
 });
 test('blocking uses analyzer findings before presentation truncation and severity filtering',async()=>{
  const findings=Array.from({length:3},(_,i)=>({severity:'low',category:'correctness',file:'a.js',side:'new',line:1,endLine:1,title:'Low '+i,description:'Distinct low '+i,suggestion:'',confidence:.95}));
- const r=await scenario(critical,{effectivePolicy:{maxFindings:1,severityThreshold:'critical'},modelFindings:findings});assert.equal(r.run.verdict,'block');assert.equal(r.findings.length,1);assert.equal(r.findings[0].severity,'critical');assert.equal(r.statuses.at(-1).state,'failed');
+ const r=await scenario(critical,{effectivePolicy:{maxFindings:1,severityThreshold:'critical'},modelFindings:findings.slice(0,1)});assert.equal(r.run.verdict,'block');assert.equal(r.findings.length,1);assert.equal(r.findings[0].severity,'critical');assert.equal(r.statuses.at(-1).state,'failed');assert.equal(r.run.coverage_complete,0);
+});
+test('one finding at the presentation limit can complete, but saturating the model response cannot', async () => {
+ const findings = [1, 2].map(i => ({severity:'low',category:'correctness',file:'a.js',side:'new',line:1,endLine:1,title:'Finding '+i,description:'Distinct issue '+i,suggestion:'',confidence:.95}));
+ const effectivePolicy = {maxFindings:1};
+ const complete = await scenario('[]', {effectivePolicy, modelFindings:findings.slice(0,1)});
+ assert.equal(complete.run.coverage_complete, 1);
+ const saturated = await scenario('[]', {effectivePolicy, modelFindings:findings});
+ assert.equal(saturated.run.coverage_complete, 0);
+ assert.equal(saturated.statuses.at(-1).state, 'failed');
+ assert.match(saturated.summaries.at(-1).body, /finding_capacity_saturated/);
 });
 for(const [label,artifact,adapters] of [['missing',null,{}],['malformed','{broken',{}],['incomplete enumeration',critical,{listPipelineJobs:async()=>({complete:false,items:[{id:1,name:'security'}]})}]]){
  test('required analyzer '+label+' cannot produce pass or a complete receipt',async()=>{

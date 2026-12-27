@@ -21,7 +21,7 @@ test('the configured security command consumes real SARIF and blocks findings or
   const run = () => spawnSync(process.execPath, [path.join(root, configured[1]), output], { encoding: 'utf8' });
   assert.notEqual(run().status, 0, 'Missing SARIF must not become a successful scan');
   const report = { version: '2.1.0', runs: [{ tool: { driver: { name: 'CodeQL', rules: [{ id: 'js/service-test', properties: { 'security-severity': '8.1' } }] } }, invocations: [{ executionSuccessful: true }], results: [] }] };
-  const save = () => fs.writeFileSync(path.join(output, 'javascript.sarif'), JSON.stringify(report));
+  const save = () => fs.writeFileSync(path.join(output, 'javascript.sarif'), JSON.stringify(report), { mode: 0o600 });
   save();
   assert.equal(run().status, 0);
   report.runs[0].results.push({ ruleId: 'js/service-test', ruleIndex: 0, level: 'warning', message: { text: 'Test high finding' }, locations: [{ physicalLocation: { artifactLocation: { uri: 'src/service.js' }, region: { startLine: 1 } } }] });
