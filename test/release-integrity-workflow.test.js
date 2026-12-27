@@ -18,11 +18,15 @@ test('downstream integrity is conditional on exact publisher job evidence, never
   const workflow=fs.readFileSync(path.join(root,'.github/workflows/release-integrity.yml'),'utf8');
   assert.match(workflow,/actions: read/);
   assert.match(workflow,/node scripts\/release-integrity-admission\.js verify/);
-  assert.match(workflow,/submodules: recursive/);
+  assert.doesNotMatch(workflow,/submodules: recursive|uses: jiying2007\/codex-safe-core\//);
   assert.match(workflow,/needs\.admission\.outputs\.published == 'true'/);
-  assert.match(workflow,/expected_sha: \$\{\{ needs\.admission\.outputs\.release_sha \}\}/);
+  assert.match(workflow,/EXPECTED_SHA: \$\{\{ needs\.admission\.outputs\.release_sha \}\}/);
   assert.match(workflow,/needs: \[admission, integrity\]/);
   assert.match(workflow,/INTEGRITY!=='success'/);
   assert.match(workflow,/INTEGRITY!=='skipped'/);
-  assert.match(workflow,/consumer-release-integrity\.yml@/);
+  assert.match(workflow,/test "\$\(git rev-parse HEAD\)" = "\$EXPECTED_SHA"/);
+  assert.match(workflow,/\[\[ "\$kind" == commit && "\$sha" == "\$EXPECTED_SHA" \]\]/);
+  assert.match(workflow,/\.immutable == true and \.draft == false and \.prerelease == false/);
+  assert.match(workflow,/gh release verify "\$tag"/);
+  assert.match(workflow,/gh release verify-asset "\$tag" "\$file"/);
 });
