@@ -1,5 +1,13 @@
 # Changelog
 
+## 8.0.8
+
+- Recover large or temporarily unavailable GitLab diffs with bounded retries and exact base/head evidence. Keep review coverage incomplete when recovery cannot prove it, and require current coverage evidence before closing an existing discussion.
+- Record model runtime failures and unresolved calls for operator diagnosis. Keep Feishu delivery scoped to the intended recipient and review job, and add monitoring for recovery and notification failures.
+- Update the Debian runtime packages `libc6`, `libc-bin`, `login.defs`, and `passwd`. Require the patched package versions in both amd64 and arm64 container scans.
+- Use public Safe Core 4.18.19 with the built-in Actions token and retain exact release verification. Keep formal publication manual and require the full main CI result for the exact release commit.
+- Database Schema 12 and Config Schema 8 remain compatible. The previous immutable release is v8.0.7.
+
 ## 8.0.7
 
 - Include PR #181's bounded immutable diff recovery across Classic and Modern GitLab, exact base/head source reconstruction, fixed-version enumeration recovery, and visible unresolved coverage reasons; never mark a failed reconstruction complete.
