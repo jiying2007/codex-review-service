@@ -37,8 +37,8 @@ test('preparation uses trusted main, scoped Core checkout and the workflow token
  const script=fs.readFileSync('scripts/prepare-release-branch.js','utf8');
  assert.match(workflow,/github.actor == github.repository_owner/);assert.match(workflow,/ref: main/);
  assert.match(workflow,/persist-credentials: false/);assert.doesNotMatch(workflow,/pull_request_target|schedule:/);
- assert.deepEqual([...workflow.matchAll(/secrets\.([A-Z0-9_]+)/g)].map(match=>match[1]),['CODEX_SAFE_FAMILY_READ_TOKEN']);
- assert.match(workflow,/uses: \.\/\.github\/actions\/checkout-core\s+with:\s+read-token: \$\{\{ secrets\.CODEX_SAFE_FAMILY_READ_TOKEN \}\}/);
+ assert.doesNotMatch(workflow,/secrets\./);
+ assert.match(workflow,/uses: \.\/\.github\/actions\/checkout-core/);
  assert.match(workflow,/GH_TOKEN: \$\{\{ github\.token \}\}\s+run: node scripts\/prepare-release-branch\.js/);
  assert.match(script,/method:body===undefined\?'GET':'POST'/);
  assert.doesNotMatch(script,/method:.*(?:PATCH|PUT)|force:true|git','push/);

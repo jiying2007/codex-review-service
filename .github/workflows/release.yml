@@ -137,7 +137,7 @@ jobs:
         if: steps.version.outputs.publish == 'true'
         uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
         with:
-          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
+          read-token: ${{ github.token }}
       - if: steps.version.outputs.publish == 'true'
         run: npm ci --ignore-scripts --no-audit --no-fund
       - if: steps.version.outputs.publish == 'true'
@@ -163,7 +163,7 @@ jobs:
       - name: Check out the admitted Core release
         uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
         with:
-          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
+          read-token: ${{ github.token }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - run: npm run ci
       - run: npm pack --dry-run --ignore-scripts
@@ -191,7 +191,7 @@ jobs:
       - name: Check out the admitted Core release
         uses: jiying2007/codex-review-service/.github/actions/checkout-core@3692aa095d09df27bcae5ff3f12533a735f24061
         with:
-          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
+          read-token: ${{ github.token }}
       - run: npm ci --ignore-scripts --no-audit --no-fund
       - name: Require genuine same-SHA main CI Gate before immutable publication
         env:

@@ -66,16 +66,17 @@ test('CI and release jobs use the exact immutable Product Contract Core checkout
  assert.match(coreCheckout,/safeCoreCommit/);
  assert.match(coreCheckout,/\.immutable == true/);
  assert.match(coreCheckout,/persist-credentials: false/);
+ assert.match(coreCheckout,/GH_TOKEN: \$\{\{ github\.token \}\}/);
  assert.equal(releaseCore.length,3);
  assert.equal(new Set(releaseCore.map(match=>match[1])).size,1);
  assert.match(prepare,/uses: \.\/\.github\/actions\/checkout-core/);
+ assert.equal([...release.matchAll(/read-token: \$\{\{ github\.token \}\}/g)].length,3);
  for(const workflow of [prepare,release]){
-   assert.match(workflow,/read-token: .*secrets\.CODEX_SAFE_FAMILY_READ_TOKEN/);
-   assert.doesNotMatch(workflow,/submodules: recursive/);
+   assert.doesNotMatch(workflow,/submodules: recursive|CODEX_SAFE_FAMILY_READ_TOKEN/);
  }
 });
 
-test('public benchmark keeps the Core fingerprint and confines private checkout to trusted runs',()=>{
+test('public benchmark keeps the Core fingerprint and confines execution to trusted runs',()=>{
  const workflow=fs.readFileSync('.github/workflows/metrics-benchmark.yml','utf8');
  assert.match(workflow,/github\.event\.pull_request\.head\.repo\.full_name == github\.repository/);
  assert.match(workflow,/uses: \.\/\.github\/actions\/checkout-core/);
