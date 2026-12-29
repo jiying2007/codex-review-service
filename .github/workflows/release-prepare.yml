@@ -43,8 +43,6 @@ jobs:
           node-version: '24.19.0'
       - name: Check out the admitted Core release
         uses: ./.github/actions/checkout-core
-        with:
-          read-token: ${{ secrets.CODEX_SAFE_FAMILY_READ_TOKEN }}
       - name: Prepare a new source-bound metadata branch only
         env:
           GH_TOKEN: ${{ github.token }}
