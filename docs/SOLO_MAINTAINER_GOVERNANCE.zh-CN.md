@@ -61,7 +61,7 @@
 - `prepare=success`、`publish=skipped`，并且原始意图 `publish=false`：普通无发布推送；完整性检查标记不适用
 - `prepare=success`、`publish=success`，并且最终 `Publish immutable GitHub Release` 步骤真的成功且原始意图 `publish=true`：由 Service 仓库的 Release Integrity 作业以**实际发行源码 SHA**校验 immutable tag、assets 与来源证明。
 
-公开的 Service 仓库通过 `CODEX_SAFE_FAMILY_READ_TOKEN` 在可信作业中检出私有 Safe Core。该凭据只需 Core 仓库的 `Contents: Read` 权限。检出仍逐项核对 Gitlink、产品契约、不可变发行与标签提交。公开 Benchmark 产物保留 Service 源码和 Core 提交号。
+Service 的可信作业使用 GitHub Actions 自带的 `github.token` 读取公开的 `jiying2007/codex-safe-core`，只需作业的 `contents: read` 权限。检出仍逐项核对 Gitlink、产品契约、不可变发行与标签提交。公开 Benchmark 产物保留 Service 源码和 Core 提交号。
 - 来源 Job 缺失、重复、失败、签名意图缺失/不一致、验证失败：`Release Integrity Gate` 必须失败；不能返回绿色的“无发布”
 
 对于受支持的 `/release-retry`，原始 Release workflow 的 HEAD 与实际被恢复的 immutable tag SHA 可能不同，必须使用**来源作业记录的发行 SHA**，不能拿当前 main SHA 硬套旧 tag。保留产品版本、Node 全量、OCI、SBOM、provenance、Trivy Critical、签名/不可变资产和生产回滚要求，不修改批准边界。
