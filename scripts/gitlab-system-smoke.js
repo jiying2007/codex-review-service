@@ -3,6 +3,7 @@
 const assert=require('node:assert/strict');
 const {randomUUID}=require('node:crypto');
 const {GitLabClient,discussionResolved}=require('../src/gitlab');
+const {Publisher}=require('../src/publication');
 const {ProjectScopeManager}=require('../src/project-scope');
 const {contract}=require('../src/product-contract');
 const {versionAtLeast,applyGitLabCapabilities}=require('../src/gitlab-capabilities');
@@ -17,6 +18,56 @@ function safeToRetry(method,status){return status===429||(['GET','HEAD','DELETE'
 async function request(method,path,{body,expected=[200],attempts=30}={}){let last;for(let attempt=1;attempt<=attempts;attempt++){const response=await fetch(api+path,{method,headers:{'PRIVATE-TOKEN':token,...(body?{'Content-Type':'application/json'}:{})},body:body?JSON.stringify(body):undefined});const text=await response.text();if(expected.includes(response.status))return text?JSON.parse(text):null;last=new Error(`${method} ${path}: ${response.status} ${text.slice(0,500)}`);if(!safeToRetry(method,response.status)||attempt===attempts)throw last;await sleep(Math.min(5000,500*attempt));}throw last;}
 async function waitFor(fn,label,attempts=60){let last;for(let i=0;i<attempts;i++){try{const value=await fn();if(value)return value;}catch(error){last=error;}await sleep(1000);}throw last||new Error(`Timed out waiting for ${label}`);}
 async function createRecoverable(createPath,lookupPath,body,label){let last;for(let attempt=1;attempt<=3;attempt++){try{return await request('POST',createPath,{body,expected:[201],attempts:1});}catch(error){last=error;try{const existing=await waitFor(()=>request('GET',lookupPath,{expected:[200],attempts:3}),`${label} write recovery`,5);if(existing)return existing;}catch{}if(attempt<3)await sleep(1000*attempt);}}throw last;}
+
+async function verifySummaryAfterHeadUpdate(client, config, oldMr, projectId) {
+  const iid = oldMr.iid;
+  function item(mr, body) {
+    const refs = mr.diff_refs;
+    return { project_id: projectId, mr_iid: iid, payload: {
+      snapshotIdentityVersion: 1, body,
+      headSha: refs.head_sha, startSha: refs.start_sha, baseSha: refs.base_sha,
+      sourceBranch: mr.source_branch, targetBranch: mr.target_branch,
+      sourceProjectId: Number(mr.source_project_id || projectId), targetProjectId: Number(mr.target_project_id || projectId)
+    } };
+  }
+  const publisher = new Publisher({ config, store: {}, gitlab: client });
+  const listNotes = client.listNotes;
+  let notify, release;
+  const scanned = new Promise(resolve => { notify = resolve; });
+  const hold = new Promise(resolve => { release = resolve; });
+  client.listNotes = async function (...args) {
+    const result = await listNotes.apply(this, args);
+    notify();
+    await hold;
+    return result;
+  };
+  const stale = publisher.publishSummary(item(oldMr, 'Stale provider summary'));
+  try {
+    await Promise.race([scanned, stale.then(() => { throw new Error('Old summary did not reach the note scan'); })]);
+    await request('PUT', `/projects/${projectId}/repository/files/review.txt`, {
+      body: { branch: 'feature', content: 'line one\nline two updated\n', commit_message: 'advance review fixture head' },
+      expected: [200], attempts: 1
+    });
+    const current = await waitFor(async () => {
+      const mr = await client.getMergeRequest(projectId, iid), refs = mr.diff_refs;
+      return refs?.head_sha && refs.start_sha && refs.base_sha && refs.head_sha !== oldMr.diff_refs.head_sha && mr.sha === refs.head_sha ? mr : null;
+    }, 'advanced MR diff refs');
+    const fresh = publisher.publishSummary(item(current, 'Current provider summary'));
+    release();
+    const [oldResult, currentResult] = await Promise.all([stale, fresh]);
+    assert.deepEqual(oldResult, { cancelled: true });
+    assert.ok(currentResult.remoteId);
+    const notes = await client.listNotes(projectId, iid);
+    assert.equal(notes.complete, true);
+    const summaries = notes.items.filter(note => note.body.includes('<!-- codex-review-service:summary -->'));
+    assert.equal(summaries.length, 1);
+    assert.match(summaries[0].body, /^Current provider summary/);
+  } finally {
+    release();
+    client.listNotes = listNotes;
+    await stale.catch(() => {});
+  }
+}
 
 async function main(){const identity=`${process.env.GITHUB_RUN_ID||'local'}-${process.env.GITHUB_RUN_ATTEMPT||'1'}-${randomUUID().slice(0,8)}`.toLowerCase(),suffix=`codex-review-${identity}`,projectPath=`service-e2e-${identity}`;const group=await createRecoverable('/groups',`/groups/${encodeURIComponent(suffix)}`,{name:suffix,path:suffix},'group');let project;try{project=await createRecoverable('/projects',`/projects/${encodeURIComponent(`${suffix}/${projectPath}`)}`,{name:projectPath,path:projectPath,namespace_id:group.id,initialize_with_readme:true,default_branch:'main'},'project');const pid=project.id;
   await request('POST',`/projects/${pid}/repository/branches`,{body:{branch:'feature',ref:'main'},expected:[201],attempts:1});
@@ -50,6 +101,7 @@ async function main(){const identity=`${process.env.GITHUB_RUN_ID||'local'}-${pr
     assert.equal(finalStatus.status,'failed','old GitLab must retain normal commit-status writes');
   }
   const open=await client.listOpenMergeRequests(pid);assert.equal(open.complete,true);assert.ok(open.items.some(item=>item.iid===mr.iid));
+  await verifySummaryAfterHeadUpdate(client, config, hydrated, pid);
   process.stdout.write(JSON.stringify({ok:true,gitlabVersion:version.version,profile:capabilities.profile,diffCompleteness:capabilities.diffCompleteness,webhookAuth:capabilities.webhookAuth,projectId:pid,mrIid:mr.iid,diffCount:diffs.items.length,statusReadback})+'\n');
 }finally{if(group?.id)try{await request('DELETE',`/groups/${group.id}`,{expected:[202,204],attempts:5});}catch{}}}
 main().catch(error=>{console.error(error);process.exitCode=1;});

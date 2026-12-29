@@ -4,6 +4,19 @@ const { discussionResolved, findingBody, selectDiscussionByFingerprint }=require
 const { createHash }=require('node:crypto');
 const { statusTarget }=require('./status-write-store');
 function sleep(ms){return new Promise(resolve=>setTimeout(resolve,ms));}
+async function serializePublication(pending, key, publish) {
+  const previous = pending.get(key);
+  let release;
+  const current = new Promise(resolve => { release = resolve; });
+  pending.set(key, current);
+  try {
+    await previous;
+    return await publish();
+  } finally {
+    release();
+    if (pending.get(key) === current) pending.delete(key);
+  }
+}
 function retryablePublication(error){if(!error)return true;if(error.code==='EGITLABHTTP'){const status=Number(error.status);if([408,409,425,429].includes(status)||status>=500)return true;if(status>=400)return false;}return['EGITLABNETWORK','EGITLABCIRCUIT','EGITLABPAGINATION'].includes(error.code)||!error.code;}
 function retryDelay(config,item,error){if(Number.isFinite(error?.retryAfterMs))return Math.min(config.retryMaxDelayMs,error.retryAfterMs);const base=Math.min(config.retryMaxDelayMs,config.retryBaseDelayMs*(2**Math.max(0,item.attempt-1)));return Math.round(base*(0.85+Math.random()*0.3));}
 function serviceFindingNote(discussion,finding,botUsername=''){const marker=`<!-- codex-review-service:finding:${finding.fingerprint} -->`,username=String(botUsername||'').trim().toLowerCase();if(!username)return null;return(discussion?.notes||[]).find(note=>typeof note.body==='string'&&note.body.includes(marker)&&String(note.author?.username||'').toLowerCase()===username)||null;}
@@ -11,7 +24,7 @@ function positionMatches(note,diffRefs={}){const position=note?.position;if(!pos
 function createdServiceNote(discussion){return(discussion?.notes||[]).find(note=>note?.resolvable===true)||discussion?.notes?.[0]||null;}
 function findingReconciliationKey(item,botUsername){const p=item.payload||{},f=p.finding||{},username=String(botUsername||'').trim().toLowerCase();if(f.claimState!=='known'||!f.claimFingerprint||!username)return'';return createHash('sha256').update(JSON.stringify([Number(item.project_id),Number(item.mr_iid),username,String(f.fingerprint||''),String(f.claimFingerprint),String(p.diffRefs?.base_sha||''),String(p.diffRefs?.start_sha||''),String(p.diffRefs?.head_sha||''),String(p.oldPath||''),String(p.newPath||'')])).digest('hex');}
 class Publisher{
-  constructor({config,store,gitlab,logger=console}){this.config=config;this.store=store;this.gitlab=gitlab;this.logger=logger;this.stopping=false;this.workers=[];this.discussionScans=new Map();this.findingPublications=new Map();this.statusPublications=new Map();}
+  constructor({config,store,gitlab,logger=console}){this.config=config;this.store=store;this.gitlab=gitlab;this.logger=logger;this.stopping=false;this.workers=[];this.discussionScans=new Map();this.findingPublications=new Map();this.statusPublications=new Map();this.summaryPublications=new Map();}
   projectAllowed(item){return !this.config.gitlabProjectAllowlist||this.config.gitlabProjectAllowlist.has(Number(item.project_id));}
   async currentSnapshot(item){
     const p=item?.payload;
@@ -43,7 +56,24 @@ class Publisher{
       &&String(mr?.diff_refs?.base_sha||'')===p.baseSha&&(!remoteHead||remoteHead===head)
       &&(this.config.reviewDraftMergeRequests||!(mr.draft===true||mr.work_in_progress===true));
   }
-  async publishSummary(item){if(!(await this.currentSnapshot(item)))return{cancelled:true};const result=await this.gitlab.upsertSummary(item.project_id,item.mr_iid,item.payload.body);return{remoteId:String(result?.id||'')};}
+  async publishSummary(item) {
+    const key = `${item.project_id}:${item.mr_iid}`;
+    return serializePublication(this.summaryPublications, key, async () => {
+      const ensureCurrent = async () => {
+        if (!(await this.currentSnapshot(item)) || this.store.isSummarySuperseded?.(item)) {
+          throw Object.assign(new Error('Summary snapshot is superseded'), { code: 'ESTALEPUBLICATION' });
+        }
+      };
+      try {
+        await ensureCurrent();
+        const result = await this.gitlab.upsertSummary(item.project_id, item.mr_iid, item.payload.body, { beforeSend: ensureCurrent });
+        return { remoteId: String(result?.id || '') };
+      } catch (error) {
+        if (error?.code === 'ESTALEPUBLICATION') return { cancelled: true };
+        throw error;
+      }
+    });
+  }
   async findExistingDiscussion(item,finding,diffRefs){const projection=this.store.claimProjection?.(item.project_id,item.mr_iid,finding.claimFingerprint);if(projection?.discussion_id&&typeof this.gitlab.getDiscussion==='function'){const direct=await this.gitlab.getDiscussion(item.project_id,item.mr_iid,projection.discussion_id),note=serviceFindingNote(direct,finding,this.config.botUsername);if(direct&&discussionResolved(direct)===false&&note&&positionMatches(note,diffRefs))return direct;}if(typeof this.gitlab.listDiscussions!=='function')return this.gitlab.findDiscussionByFingerprint(item.project_id,item.mr_iid,finding.fingerprint,diffRefs);const key=`${item.project_id}:${item.mr_iid}:${diffRefs?.head_sha||item.payload?.headSha||''}`;let scan=this.discussionScans.get(key);if(!scan){scan=this.gitlab.listDiscussions(item.project_id,item.mr_iid);this.discussionScans.set(key,scan);if(this.discussionScans.size>128)this.discussionScans.delete(this.discussionScans.keys().next().value);}let result;try{result=await scan;}catch(error){this.discussionScans.delete(key);throw error;}if(!result.complete){this.discussionScans.delete(key);const error=new Error('Could not exhaustively scan MR discussions');error.code='EGITLABPAGINATION';throw error;}return selectDiscussionByFingerprint(result.items,finding.fingerprint,diffRefs);}
   invalidateDiscussionScans(item) {
     const prefix = `${item.project_id}:${item.mr_iid}:`;
@@ -98,10 +128,7 @@ class Publisher{
   recoverLegacyStatuses(){if(!this.statusRecoveryDone){this.store.statusWrites.adoptLegacy(this.config);this.statusRecoveryDone=true;}}
   async withStatusLock(item,work){
     const {key}=statusTarget(item,this.config);
-    const previous=this.statusPublications.get(key)||Promise.resolve();let unlock;
-    const current=new Promise(resolve=>{unlock=resolve;});this.statusPublications.set(key,current);await previous;
-    try{return await work();}
-    finally{unlock();if(this.statusPublications.get(key)===current)this.statusPublications.delete(key);}
+    return serializePublication(this.statusPublications, key, work);
   }
   async publishStatus(item,{repair=false}={}){
     this.recoverLegacyStatuses();

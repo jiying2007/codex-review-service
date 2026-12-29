@@ -88,13 +88,12 @@ Doctor 会输出检测到的 GitLab 版本及 `classic` / `modern` Provider prof
 
 ## 接入 GitLab Webhook
 
-通过可信 HTTPS ingress / reverse proxy 暴露：
+通过可信 HTTPS ingress 或反向代理暴露对应的入口。
 
-```text
-POST https://<review-host>/webhooks/gitlab
-```
+- 单实例服务使用 `POST https://<review-host>/webhooks/gitlab`。
+- 多实例统一网关使用 `POST https://<review-host>/webhooks/gitlab/<instance-id>`。
 
-在 GitLab Webhook 中启用 **Merge request events** 与 **Note events**，并使用与 `GITLAB_WEBHOOK_SIGNING_TOKEN` / `_FILE` 相同的 Standard Webhooks Signing Token。服务只在签名、实例、scope 与 replay/idempotency 校验通过后持久化事件。
+在 GitLab Webhook 中启用 **Merge request events** 与 **Note events**。支持 Standard Webhooks 的实例使用 Signing Token，旧版本使用 Classic Secret Token。每个实例的 Token 配置和兼容条件见 [GitLab 接入说明](docs/GITLAB_SETUP.zh-CN.md)。
 
 ## Docker / Compose
 

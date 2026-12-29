@@ -104,13 +104,12 @@ The image runs non-root, drops Linux capabilities, uses a read-only root filesys
 
 ## Connect GitLab
 
-Expose the service through trusted HTTPS ingress/reverse proxy and configure:
+Expose the corresponding route through trusted HTTPS ingress or a reverse proxy.
 
-```text
-POST https://<review-host>/webhooks/gitlab
-```
+- Standalone service uses `POST https://<review-host>/webhooks/gitlab`.
+- Shared gateway uses `POST https://<review-host>/webhooks/gitlab/<instance-id>`.
 
-Enable **Merge request events** and **Note events**. Use the same Standard Webhooks Signing Token represented by `GITLAB_WEBHOOK_SIGNING_TOKEN` or its `_FILE` form.
+Enable **Merge request events** and **Note events**. Use the Standard Webhooks Signing Token on versions that support it, or the Classic Secret Token on older GitLab versions. See [GitLab setup](docs/GITLAB_SETUP.md) for the token settings and compatibility details.
 
 GitLab 14.6.1 is a compatibility floor, not a recommendation to remain on an unsupported server release. Upgrade GitLab as an independent infrastructure/security project when practical; Codex Review Service does not require that upgrade before it can be deployed.
 
