@@ -228,6 +228,19 @@ class Store{
     return runId;
   });}
   receiptForRun(runId){const row=this.db.prepare('SELECT receipt_json,receipt_fingerprint FROM review_runs WHERE id=?').get(runId);return row?{receipt:parseJson(row.receipt_json),fingerprint:row.receipt_fingerprint}:null;}
+  isSummarySuperseded(item) {
+    return Boolean(this.db.prepare(`SELECT 1 FROM publication_outbox
+      WHERE project_id=? AND mr_iid=? AND action_type='summary' AND id>? AND status<>'cancelled'
+        AND json_extract(payload_json, '$.headSha')=? AND json_extract(payload_json, '$.startSha')=?
+        AND coalesce(json_extract(payload_json, '$.baseSha'), '')=?
+        AND coalesce(json_extract(payload_json, '$.targetBranch'), '')=?
+        AND coalesce(json_extract(payload_json, '$.sourceBranch'), '')=?
+        AND coalesce(json_extract(payload_json, '$.sourceProjectId'), 0)=?
+        AND coalesce(json_extract(payload_json, '$.targetProjectId'), 0)=?
+      LIMIT 1`).get(item.project_id, item.mr_iid, item.id, item.payload.headSha,
+        item.payload.startSha, item.payload.baseSha || '', item.payload.targetBranch || '',
+        item.payload.sourceBranch || '', item.payload.sourceProjectId || 0, item.payload.targetProjectId || 0));
+  }
   findingsForRun(runId){return this.db.prepare('SELECT * FROM review_findings WHERE run_id=? ORDER BY id').all(runId);}
   claimProjection(projectId,mrIid,claimFingerprint){return this.db.prepare('SELECT * FROM finding_claim_projection WHERE project_id=? AND mr_iid=? AND claim_fingerprint=?').get(Number(projectId),Number(mrIid),String(claimFingerprint||''))||null;}
   _recordClaimProjection({projectId,mrIid,claimFingerprint,anchorFingerprint,rootCauseKey,claimClass,discussionId='',serviceNoteId='',diffRefs={},contentDigest='',state,runId=null,eventType,eventDedupeKey='',metadata={}}){
