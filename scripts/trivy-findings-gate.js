@@ -10,7 +10,8 @@ const FIXED_PACKAGES = Object.freeze({ apt: '3.0.4', 'libapt-pkg7.0': '3.0.4',
   'libpcre2-8-0': '10.46-1~deb13u3', zlib1g: '1:1.3.dfsg+really1.3.1-1+deb13u1',
   gzip: '1.13-1+deb13u1', 'libsqlite3-0': '3.46.1-7+deb13u2', 'libssl3t64': '3.5.7-1~deb13u3',
   'openssl-provider-legacy': '3.5.7-1~deb13u3', 'perl-base': '5.40.1-6+deb13u1',
-  libzstd1: '1.5.7+dfsg-1+deb13u1' });
+  libzstd1: '1.5.7+dfsg-1+deb13u1', 'libc-bin': '2.41-12+deb13u6', libc6: '2.41-12+deb13u6',
+  'login.defs': '1:4.17.5-0+deb13u1', passwd: '1:4.17.5-0+deb13u1' });
 const DIGEST = /^sha256:[0-9a-f]{64}$/;
 const SEVERITIES = ['UNKNOWN', 'LOW', 'MEDIUM', 'HIGH', 'CRITICAL'];
 function fail(message) { throw Object.assign(new Error(message), { code: 'ETRIVYREPORT' }); }
@@ -67,7 +68,8 @@ function assess(report, { image, imageId, platform, revision }) {
   const packages = {};
   for (const [name, minimum] of Object.entries(FIXED_PACKAGES)) {
     const matches = osResults[0].Packages.filter(pkg => pkg?.Name === name);
-    if (matches.length !== 1 || matches[0].Arch !== architecture) fail('Required native Debian package is absent: ' + name);
+    const packageArch = name === 'login.defs' ? 'all' : architecture;
+    if (matches.length !== 1 || matches[0].Arch !== packageArch) fail('Required Debian package or architecture is absent: ' + name);
     const installed = debianInventoryVersion(matches[0]);
     if (!atLeastDebianVersion(installed, minimum)) fail('Required Debian security fix is absent: ' + name);
     packages[name] = installed;

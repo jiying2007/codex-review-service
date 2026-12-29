@@ -78,7 +78,7 @@ The image:
 
 Release publishes a multi-architecture `linux/amd64,linux/arm64` image to GHCR. Required CI builds and scans both native architectures. The publisher verifies the original OCI index and child-manifest bytes, then scans each exact child digest with Trivy 0.70.0. Every Critical vulnerability and every High with an available fix blocks publication, including Critical findings without a fix. Raw JSON inventories and derived SARIF are preserved on failure and included in successful release checksums and attestations.
 
-The official runtime keeps Node 24.19.0 and uses an exact-pinned Debian 13 trixie-slim base. It requires the nine patched packages in the security baseline below. Bootstrap APT commands disable retries before upgrading APT itself. Both the build and the actual per-platform scan inventory verify these minimum versions, including Debian epoch and revision fields. These fixes follow Debian's [APT advisory](https://security-tracker.debian.org/tracker/CVE-2026-109518) and [PCRE2 advisory](https://security-tracker.debian.org/tracker/CVE-2026-103111).
+The official runtime keeps Node 24.19.0 and uses an exact-pinned Debian 13 trixie-slim base. Bootstrap APT commands disable retries before upgrading APT itself. The build and each platform's scan inventory verify the security baseline, including Debian epoch and revision fields. [Debian APT](https://security-tracker.debian.org/tracker/CVE-2026-109518) · [Debian PCRE2](https://security-tracker.debian.org/tracker/CVE-2026-103111) · [Debian glibc](https://security-tracker.debian.org/tracker/CVE-2026-136270) · [Debian shadow](https://security-tracker.debian.org/tracker/CVE-2026-150246)
 
 ### Security baseline
 
@@ -95,6 +95,9 @@ Both native images and raw scan inventories must meet every Debian 13 minimum:
 | `libssl3t64` | `3.5.7-1~deb13u3` |
 | `openssl-provider-legacy` | `3.5.7-1~deb13u3` |
 | `perl-base` | `5.40.1-6+deb13u1` |
+| `libzstd1` | `1.5.7+dfsg-1+deb13u1` |
+| `libc-bin`, `libc6` | `2.41-12+deb13u6` |
+| `login.defs`, `passwd` | `1:4.17.5-0+deb13u1` |
 
 Unfixed High findings remain visible in the original reports. Every Critical remains blocking regardless of fix status.
 
